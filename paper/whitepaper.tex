@@ -8,7 +8,7 @@
 \usepackage{hyperref}
 \usepackage{microtype}
 
-\title{\textbf{Nuthead AI for Pictures: Full-Resolution RAW Development via Piecewise Neural-Reference Transfer and Pre-LUT CoreML Denoising}}
+\title{\textbf{Nuthead AI for Pictures: Algorithmic Architecture for Full-Resolution RAW Development via Semantic Color Oracles, Dual $65^3$ CIE $L^*a^*b^*$ Lattices, and Adaptive Perceptual Guards}}
 \author{Mario Bock\\Independent Researcher\\\texttt{https://github.com/bockmar06/nuthead-ai-for-pictures}}
 \date{December 2026}
 
@@ -16,49 +16,46 @@
 \maketitle
 
 \begin{abstract}
-Modern flow-matching image-editing models demonstrate strong aesthetic judgment in exposure recovery and tonal balance, yet direct generative output violates core requirements of RAW photography: output resolution is limited ($\le 1024$\,px), fine details and identities drift, highlights clip, and latent upscaling introduces chrominance speckle. We present \textbf{Nuthead AI for Pictures}, an open-source, locally executed RAW development pipeline that uses \texttt{FLUX.2-klein-4B} (1024\,px GGUF Q4\_0 on Apple Metal) strictly as a non-exported color reference. A full-resolution linear RAW base passes through pre-LUT CoreML SCUNet GPU denoising ($\alpha \in [0.55, 0.90]$, 64\,px tile overlap, $2.52\times$ faster than ANE split), dual Vision + Fast Guided Filter matting, and three parallel multi-scale $65^3$ CIE $L^*a^*b^*$ residual 3D lookup tables regularized with a 40-cluster entropic Sinkhorn Optimal Transport prior, 2-pass IRLS, $5\times$ inner-face skin weighting, bi-Lipschitz monotonicity $[0.45, 1.65]$, highlight guards, and ISO-adaptive micro-grain. Across seven full-resolution personal Sony ARW captures (ILCE-7SM3, ILCE-7M3, ILCE-6500; pushed up to $12.11\times$) plus burst culling validation, the pipeline preserves 100\% optical RAW geometry while achieving a mean foreground $\Delta E_{76} = 3.35$ to the neural reference and reducing highlight clipping ($L^* > 98\%$) by $275\times$ vs.\ naive RAW ($4.394\% \to 0.016\%$) in $134.56$\,s/photo mean total runtime. We conclude with a technical generalization extending the framework to Log Video Color Grading (Sony S-Log3, Apple Log, ARRI LogC3/C4).
+Diffusion and flow-matching image-editing models demonstrate strong semantic judgment in exposure recovery and white balance, yet direct generative outputs violate photographic RAW constraints: output dimensions are capped ($\le 1024$\,px), fine geometry drifts, highlights clip abruptly, and upscaling adds chrominance speckle. We present \textbf{Nuthead AI for Pictures}, an open-source algorithmic architecture built on one strict invariant: \emph{synthetic pixels never leave the statistics estimator}. A bounded 1024\,px semantic proxy acts solely as a color oracle while 100\% of spatial geometry stays anchored on the native 16-bit camera sensor array via: (1) Gamut-Spreading Linear Preconditioning before curve/LUT fitting; (2) a Fast Flat-Patch Immerkaer Sensor Noise Gate ($\sim 0.1$\,s) invoking Pre-LUT SCUNet denoising only when verified flat-patch noise $\text{noiseIndex} \ge 1.0$, bypassing clean low-ISO RAWs untouched; (3) Vision + Fast Guided Filter spatial matting; (4) Shared-Anchored Dual $65^3$ CIE $L^*a^*b^*$ Residual 3D LUTs regularized with a 40-cluster entropic Sinkhorn Optimal Transport prior, multi-scale Gaussian confidence blending, 2-pass IRLS, $5\times$ inner-face importance weighting, Bi-Lipschitz monotonicity $[0.45, 1.65]\Delta_{\text{step}}$, and warm-skin shadow locks; and (5) a Luminance-Detail-Gap Facial Skin Gate suppressing flat-face chromatic overshoot while preserving rich skin tones on crisp well-modeled portraits. Across seven personal full-resolution Sony ARW frames (ILCE-7SM3, ILCE-7M3, ILCE-6500; pushes up to $12.11\times$) plus burst culling, the system preserves 0\% hallucinated geometry, achieves mean overall $\Delta E_{76} = 3.20$ (foreground $3.01$), and reduces highlight clipping ($L^* > 98\%$) by $277\times$ vs.\ naive RAW ($4.152\% \to 0.015\%$). We conclude by extending this keyframe-oracle dual-LUT architecture to temporally coherent Log Video Color Grading.
 \end{abstract}
 
-\section{Introduction}
-Computational photography pipelines balance semantic aesthetic judgment against strict geometric preservation. Direct generative image-to-image outputs cannot replace RAW development because fine geometry, text, and skin micro-texture hallucinate, while global 1D/3D LUTs fail on high-contrast foreground/background scenes and post-LUT denoisers struggle with stretched high-ISO chromatic speckles. Our core design invariant is strict: \emph{zero synthetic pixels are ever exported}.
+\section{Problem Formulation}
+Automating full-resolution RAW editing without manual brushing exposes five coupled bottlenecks: (1) generative geometry drift and resolution loss above $1024$\,px; (2) domain collapse in dark or monochromatic RAW inputs where unobserved $L^*a^*b^*$ vertices destabilize LUT gradients; (3) global LUT conflict on backlit scenes where sunlit sky and shaded faces share midtone ranges; (4) post-LUT denoising encountering nonlinearly warped chromatic noise; and (5) unconditional skin restraint washing lively natural contrast into muted gray on crisp studio portraits (\texttt{A7S08235}).
 
-\section{Pipeline Architecture}
-Figure~1 illustrates our dual-branch transfer architecture:
 \begin{figure*}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_pipeline_architecture.pdf}
-  \caption{Dual-branch RAW neural-reference transfer architecture separating full-resolution sensor geometry from $1024$\,px generative color statistics.}
+  \caption{Two-branch algorithmic decomposition separating 100\% untouched 16-bit sensor geometry from $1024$\,px semantic color inference.}
 \end{figure*}
 
-\subsection{Stage 1: Multi-Format RAW Ingest, Culling \& Straightening}
-Frames decode in 16-bit linear precision via Apple CoreImage (\texttt{nuthead-raw-decode}) and \texttt{rawpy}/LibRaw with an explicit click-only updater (RawSpeed, RawTherapee, DNGLab + custom XML/JSON/TOML). Automated YuNet + MediaPipe blink/focus culling groups bursts ($\Delta t \le 6$\,s; e.g., \texttt{A7S08238} $focus=0.0852, blink=0.1856$ preferred over \texttt{A7S08235} $focus=0.0884, blink=0.2610$). Sony roll/tilt metadata drives lossless straightening.
+\section{Algorithmic Pipeline Stages}
 
-\subsection{Stage 2: Preconditioning \& Pre-LUT SCUNet CoreML Denoising}
-Both the $1024$\,px proxy and full-resolution base undergo scene-adaptive linear-to-filmic preconditioning ($\max$ push $12.11\times$). SCUNet CoreML (\texttt{photo\_denoise.mlmodelc}, 81.17\,MB) runs \emph{before} LUT construction on GPU (`--compute gpu`, 64\,px overlap, $\tau_{\text{keep}}=0.22$):
+\subsection{Stage 1: Linear 16-Bit Ingest, Culling \& Straightening}
+Frames decode strictly in scene-referred 16-bit linear precision via Apple \texttt{CIRAWFilter} and \texttt{rawpy}/LibRaw (\texttt{gamma=(1,1)}) before display gamma clips specular highlights. Automated YuNet focus + MediaPipe EAR blink screening clusters bursts ($\Delta t \le 6$\,s; selecting \texttt{A7S08238} $blink=0.1856$ over \texttt{A7S08235} $blink=0.2610$), while EXIF roll/tilt tags drive aspect-safe straightening.
+
+\subsection{Stage 2: Gamut-Spreading Linear Preconditioning}
+Linear luminance anchors filmic exposure gain $e_{\text{gain}} \in [0.72, 15.0]$ via a rational highlight shoulder ($\text{knee}=0.65$), unwinding single-illuminant casts proportionally to hue-angle concentration ($\text{mono}_{r0}$), lifting shadow medians toward $L^*=52$, and fanning midtone chroma by $\text{chroma\_boost} = \operatorname{clip}(18.5/\max(C_{50},8.0), 1.05, 1.55)$. Both the $1024$\,px proxy and native full-resolution anchor share this identical starting space.
+
+\subsection{Stage 3: Flat-Patch Noise Gate \& Pre-LUT Denoising}
+Running denoising before nonlinear curve and LUT warping prevents high-ISO shadow noise distortion. To spare clean low-ISO frames from smoothing, \texttt{measure\_sensor\_noise} isolates textureless patches across a $3\times 3$ native grid via the 25th-percentile blurred Sobel gradient magnitude ($4 < L^* < 92$) and computes Immerkaer's zero-mean $3\times 3$ noise MAD:
 \begin{equation}
-  \alpha_{\text{denoise}} = \operatorname{clip}\!\left(0.55 + 0.07 \log_2 \frac{\max(\text{ISO}_{\text{eff}}, 1200)}{1000},\; 0.55,\; 0.90\right).
+  \text{noiseIndex} = \max\!\left(\frac{\sigma_{\text{flat},L}}{0.30},\; \frac{\sigma_{\text{flat},C}}{0.60},\; \frac{\sigma_{\text{shad},L}}{0.45},\; \frac{\sigma_{\text{shad},C}}{0.90}\right).
 \end{equation}
-Restricting execution to GPU cuts 33\,MP runtime $2.52\times$ ($156.77\,\text{s} \to 62.13\,\text{s}$), and 64\,px overlap prevents `max=42.19/255` tile seams observed at 32\,px.
+Frames below threshold ($0.611\text{--}0.716$ on clean ISO 100--640) bypass denoising cleanly (\texttt{skipped\_clean}), while noisy pushed frames ($1.977\text{--}2.283$) invoke Pre-LUT SCUNet ($\alpha \in [0.55, 0.90]$, residual $\tau_{\text{keep}}=0.22$).
 
-\subsection{Stage 3: 1024\,px Generative Reference (\texttt{sd-cli} Metal)}
-\texttt{FLUX.2-klein-4B} (Q4\_0) + \texttt{Qwen3-4B} + \texttt{FLUX.2-VAE} runs with `init\_strength=0.60`, `steps=4` (`sched=6`), `cfg=1.0` targeting natural $\sim 70\%$ facial luminance. Removing `--vae-tiling` saves $15.02$\,s/photo ($71.00\,\text{s} \to 55.98\,\text{s}$), while disabling Metal `--mmap` and limiting flash attention strictly to the diffusion backbone prevents `MAE=20.3/255` contrast collapse.
-
-\subsection{Stage 4: Piecewise $65^3$ CIE $L^*a^*b^*$ LUTs with Sinkhorn Prior}
-Apple Vision + Fast Guided Filter (`r=16, eps=0.0012`) separates foreground and background. Three parallel $65^3$ lattices (Shared 50/50, Foreground $l_w=0.68$, Background $l_w=0.26$; $5.28\,\text{s} \to 1.83\,\text{s}$) solve a 40-cluster entropic Sinkhorn OT prior:
+\subsection{Stage 4--5: Semantic Oracle \& Dual $65^3$ Lab LUTs}
+Conditioning at $1024$\,px preserves small shaded faces that collapse at $768$\,px (\texttt{A7309392} $L_{50}=53.79$ vs.\ $46.72$). Vision segmentation refined by an RGB Fast Guided Filter ($r=16, \varepsilon=0.0012$) yields soft matte $\mathbf{M}_{\text{fg}}$. Decoupled monotonic 13-quantile curves (highlight fade $L^*>72$, shadow toe slope $\ge 0.20$) feed three coupled $65^3$ residual lattices anchored to a Shared Scene prior with a 40-cluster entropic Sinkhorn OT plan:
 \begin{equation}
-  c_{ij} = \left(\frac{\Delta L^*}{1.35}\right)^2 + (\Delta a^*)^2 + (\Delta b^*)^2, \quad K_{ij} = \exp\!\left(-\frac{c_{ij}}{210.0}\right),
+  c_{ij} = \left(\frac{\Delta L^*}{1.35}\right)^2 + (\Delta a^*)^2 + (\Delta b^*)^2, \qquad K_{ij} = \exp\!\left(-\frac{c_{ij}}{210.0}\right),
 \end{equation}
-followed by 3-scale separable Gaussian blending, 2-pass IRLS, $5\times$ YuNet inner-face skin weighting, bi-Lipschitz column monotonicity $[0.45, 1.65]\Delta_{\text{step}}$, highlight guards ($L^* > 78/93$), and warm-skin/neutral-shadow blue-cast guards.
+3-scale Gaussian confidence blending, 2-pass IRLS, $5\times$ inner-face importance weight, Bi-Lipschitz slope bounds $[0.45, 1.65]\Delta_{\text{step}}$, and warm-skin shadow cast protection. Dual FG/BG lattices slash foreground $\Delta E_{76}$ by $41.0\%$ on \texttt{A7309392} ($7.31 \to 4.31$) and $71.8\%$ on \texttt{A7309525} ($6.70 \to 1.89$).
 
-\subsection{Stage 5: Skin Calibration, Highlight Protection \& Micro-Grain}
-Inner-face ellipses apply smoothed quartile chroma scaling $[0.78, 1.02]$ and highlight protection shoulders, followed by ISO-adaptive luminance micro-grain ($\sigma = 0.0$ for ISO 100--125; $0.23$--$0.47$ for pushed eff.\ ISO $8{,}141$--$13{,}524$).
-
-\section{Experimental Results}
-Across seven personal Sony ARW scenes (`A7S08235`, `DSC06724`, `KEF07129`, `A7309525`, `A7309392`, `A7309377`, `IMG08424`), mean end-to-end runtime was $134.56$\,s (`65.93`\,s gen + `68.64`\,s render; SCUNet `52.37`\,s). Median CIE $\Delta E_{76}$ averaged $3.52$ overall ($3.35$ foreground), while $>98\%$ highlight clipping dropped $275\times$ vs.\ naive RAW ($4.394\% \to 0.016\%$). Dual FG/BG LUTs cut foreground $\Delta E_{76}$ on `A7309392` by $30.8\%$ ($7.31 \to 5.06$) and on `A7309525` by $71.2\%$ ($6.70 \to 1.93$) vs.\ a single global LUT.
+\subsection{Stage 6: Detail-Gap Facial Skin Gate \& Highlight Shoulder}
+Per-face contrast/detail disparity (\texttt{span\_gap}, \texttt{detail\_gap}) gates editorial chroma damping $\text{calm\_w} \in [0, 1]$, leaving well-modeled portraits intact (\texttt{A7S08235} $\text{calm\_w}=0.053$, face $\Delta E: 7.27 \to 3.56$) while curbing overshoot on flatly lit profiles ($\text{calm\_w}=0.589\text{--}0.800$). Pure-$L^*$ highlight shoulders suppress mean clipping $277\times$ ($4.152\% \to 0.015\%$), with micro-grain gated strictly behind Stage 3.
 
 \section{Extension to Log Video Grading}
-Replacing linear camera demosaicing with exact Sony S-Log3, Apple Log, or ARRI LogC3/C4 inverse OETFs reduces generative inference to 1--3 keyframes per shot cut. Because Stages 4--5 solve compact $33^3$/$65^3$ lattices, learned FG/BG LUTs export directly as `.cube` files for real-time GPU evaluation ($>120$\,fps) alongside cross-shot Sinkhorn palette stabilization and optical-flow matte tracking.
+Replacing RAW demosaicing with Sony S-Log3, Apple Log, or ARRI LogC3/C4 inverse OETFs reduces generative oracle calls to 1--3 keyframes per editorial cut while exporting resulting Dual FG/BG lattices directly as GPU-native \texttt{.cube} 3D LUTs stabilized across multi-camera angles via cross-cut Sinkhorn OT palette anchoring.
 
 \section*{License \& Attribution}
-Code and algorithms by Mario Bock are released under the Mario Bock Permissive Commercial \& Prominent UI Attribution License v1.0, allowing commercial use with visible attribution in the Initiation Interface. The standalone macOS app removes standalone video/audio tools (\texttt{ffmpeg}, \texttt{ffprobe}, \texttt{parakeet}, \texttt{node}), documents upstream OpenCV wheel dylibs in \texttt{THIRD\_PARTY\_NOTICES.md} (supporting \texttt{-DWITH\_FFMPEG=OFF} from source), and downloads FLUX.2-klein-4B separately on demand.
+Released by Mario Bock under the Mario Bock Permissive Commercial \& Prominent UI Attribution License v1.0 requiring visible attribution inside derivative Initiation Interfaces.
 \end{document}

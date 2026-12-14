@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 520" width="1160" height="520" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
@@ -6,116 +6,131 @@
     <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#b45309"/>
     </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e"/>
+    </marker>
     <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#fafaf9"/>
       <stop offset="100%" stop-color="#f1f5f9"/>
     </linearGradient>
   </defs>
 
-  <rect width="1120" height="470" rx="10" fill="url(#bg-grad)" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="28" y="34" font-size="16" font-weight="700" fill="#0f172a">Figure 1. Nuthead AI RAW Neural-Reference Transfer Architecture</text>
-  <text x="28" y="54" font-size="11.5" fill="#475569">Full-resolution photographic fidelity is preserved along the lower path while semantic tone, contrast, and color grading are distilled via piecewise CIE Lab 3D LUTs.</text>
+  <rect width="1160" height="520" rx="10" fill="url(#bg-grad)" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="28" y="34" font-size="16" font-weight="700" fill="#0f172a">Figure 1. Conceptual Decomposition &amp; Transfer Architecture (v1.1.0)</text>
+  <text x="28" y="53" font-size="11.5" fill="#475569">All photographic geometry flows uninterrupted through the upper native-resolution path; semantic exposure, contrast, and hue relationships are distilled via the lower proxy branch.</text>
 
-  <!-- Stage 1: RAW & Culling -->
-  <rect x="28" y="84" width="190" height="106" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <rect x="28" y="84" width="190" height="24" rx="8" fill="#334155"/>
-  <text x="123" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">1. RAW Ingest &amp; Culling</text>
-  <text x="40" y="128" font-size="11" font-weight="600" fill="#0f172a">LibRaw / CIRAW 16-bit Decode</text>
-  <text x="40" y="145" font-size="10.5" fill="#475569">• YuNet + Landmarker blink/focus</text>
-  <text x="40" y="160" font-size="10.5" fill="#475569">• Burst Δt≤6s &amp; sharpness rank</text>
-  <text x="40" y="175" font-size="10.5" fill="#475569">• Exif/Sony RollTilt straighten</text>
+  <!-- Box 1: RAW Ingest & Culling -->
+  <rect x="28" y="78" width="232" height="122" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <rect x="28" y="78" width="232" height="24" rx="8" fill="#334155"/>
+  <text x="144" y="94" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">1. Linear RAW Ingest &amp; Culling</text>
+  <text x="40" y="120" font-size="10.8" font-weight="600" fill="#0f172a">16-bit Linear Sensor Origin</text>
+  <text x="40" y="137" font-size="10.2" fill="#475569">• Face-weighted sharpness &amp; EAR blink</text>
+  <text x="40" y="152" font-size="10.2" fill="#475569">• Chronological burst clustering (Δt ≤ 6s)</text>
+  <text x="40" y="167" font-size="10.2" fill="#475569">• EXIF Roll/Tilt + horizon straightening</text>
+  <text x="40" y="182" font-size="10.2" fill="#475569">• Output x_lin ∈ [0,1]^{H×W×3}</text>
 
-  <!-- Arrow 1 -> 2 -->
-  <line x1="218" y1="137" x2="256" y2="137" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="260" y1="139" x2="294" y2="139" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
 
-  <!-- Stage 2: Pre-LUT Neural Denoise (Base Branch) -->
-  <rect x="260" y="84" width="215" height="106" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.6"/>
-  <rect x="260" y="84" width="215" height="24" rx="8" fill="#0369a1"/>
-  <text x="367.5" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">2. Pre-LUT Neural Denoise</text>
-  <text x="272" y="128" font-size="11" font-weight="600" fill="#0f172a">SCUNet CoreML (GPU, 64px tile)</text>
-  <text x="272" y="145" font-size="10.5" fill="#475569">• Runs BEFORE LUT construction</text>
-  <text x="272" y="160" font-size="10.5" fill="#475569">• Clean full-res base x_clean ∈ ℝ^{H×W×3}</text>
-  <text x="272" y="175" font-size="10.5" fill="#475569">• Avoids noise-amplified LUT knots</text>
+  <!-- Box 2: Preconditioning (Full-Res & Proxy Anchor) -->
+  <rect x="298" y="78" width="256" height="122" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+  <rect x="298" y="78" width="256" height="24" rx="8" fill="#b45309"/>
+  <text x="426" y="94" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">2. Gamut-Spreading Preconditioning</text>
+  <text x="310" y="120" font-size="10.8" font-weight="600" fill="#0f172a">Identical Anchor for AI &amp; Full-Res</text>
+  <text x="310" y="137" font-size="10.2" fill="#475569">• Filmic linear EV push (up to 15×)</text>
+  <text x="310" y="152" font-size="10.2" fill="#475569">• Monochromatic cast WB anchor</text>
+  <text x="310" y="167" font-size="10.2" fill="#475569">• Shadow lift &amp; chromatic dispersion (C50)</text>
+  <text x="310" y="182" font-size="10.2" fill="#475569">• Prevents collapsed LUT domain clusters</text>
 
-  <!-- Fork down from 2 -> 3 (Preconditioning) -->
-  <path d="M 367.5 190 L 367.5 225 L 123 225 L 123 254" fill="none" stroke="#b45309" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
-  <text x="255" y="218" font-size="10" font-weight="600" fill="#92400e">Semantic Proxy Branch (≤ 1024 px)</text>
+  <line x1="554" y1="139" x2="588" y2="139" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
 
-  <!-- Stage 3: Preconditioning -->
-  <rect x="28" y="258" width="210" height="114" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
-  <rect x="28" y="258" width="210" height="24" rx="8" fill="#b45309"/>
-  <text x="133" y="274" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">3. Linear-to-Filmic Precond.</text>
-  <text x="40" y="302" font-size="11" font-weight="600" fill="#0f172a">Gamut &amp; Dynamic Range Expand</text>
-  <text x="40" y="319" font-size="10.5" fill="#475569">• Asinh shadow lift + highlight rolloff</text>
-  <text x="40" y="334" font-size="10.5" fill="#475569">• Neutral grey-world WB anchor</text>
-  <text x="40" y="349" font-size="10.5" fill="#475569">• Faces normalized toward ~70% L*</text>
-  <text x="40" y="364" font-size="10.5" fill="#475569">• Full-res clone = Base Anchor</text>
+  <!-- Box 3: Fast Sensor Noise Gate & Pre-LUT Denoise -->
+  <rect x="592" y="78" width="256" height="122" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.6"/>
+  <rect x="592" y="78" width="256" height="24" rx="8" fill="#0369a1"/>
+  <text x="720" y="94" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">3. Native Sensor Noise Gate</text>
+  <text x="604" y="120" font-size="10.8" font-weight="600" fill="#0f172a">Immerkaer Flat-Patch Estimator (~0.1s)</text>
+  <text x="604" y="137" font-size="10.2" fill="#475569">• Isolates flat patches (p25 Sobel mask)</text>
+  <text x="604" y="152" font-size="10.2" fill="#475569">• nIdx &lt; 1.0 → Bypass (zero detail loss)</text>
+  <text x="604" y="167" font-size="10.2" fill="#475569">• nIdx ≥ 1.0 → Pre-LUT SCUNet denoise</text>
+  <text x="604" y="182" font-size="10.2" fill="#475569">• Clean base BEFORE nonlinear LUT bends</text>
 
-  <!-- Arrow 3 -> 4 -->
-  <line x1="238" y1="315" x2="274" y2="315" stroke="#b45309" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <line x1="848" y1="139" x2="882" y2="139" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
 
-  <!-- Stage 4: Local Generative Reference -->
-  <rect x="278" y="258" width="215" height="114" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
-  <rect x="278" y="258" width="215" height="24" rx="8" fill="#b45309"/>
-  <text x="385.5" y="274" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">4. Generative Color Reference</text>
-  <text x="290" y="302" font-size="11" font-weight="600" fill="#0f172a">FLUX.2-klein-4B (Metal Q4_0)</text>
-  <text x="290" y="319" font-size="10.5" fill="#475569">• Max edge 1024 px (aspect-exact)</text>
-  <text x="290" y="334" font-size="10.5" fill="#475569">• Qwen3-4B text conditioning</text>
-  <text x="290" y="349" font-size="10.5" fill="#475569">• Flash diffusion only (no VAE mmap)</text>
-  <text x="290" y="364" font-size="10.5" fill="#475569">• Output R_gen (never exported directly)</text>
+  <!-- Box 4: Stage 5 Final Refinements -->
+  <rect x="886" y="78" width="246" height="350" rx="8" fill="#ffffff" stroke="#4338ca" stroke-width="1.6"/>
+  <rect x="886" y="78" width="246" height="26" rx="8" fill="#3730a3"/>
+  <text x="1009" y="95" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">7. Perceptual Guards &amp; Export</text>
 
-  <!-- Stage 5: High-Res Segmentation -->
-  <rect x="526" y="84" width="245" height="106" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
-  <rect x="526" y="84" width="245" height="24" rx="8" fill="#0f766e"/>
-  <text x="648.5" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">5. Foreground &amp; Skin Matting</text>
-  <text x="538" y="128" font-size="11" font-weight="600" fill="#0f172a">Apple Vision + MediaPipe Fusion</text>
-  <text x="538" y="145" font-size="10.5" fill="#475569">• Full-res person mask M_fg ∈ [0, 1]</text>
-  <text x="538" y="160" font-size="10.5" fill="#475569">• Edge-aware Fast Guided Filter refine</text>
-  <text x="538" y="175" font-size="10.5" fill="#475569">• Skin chrominance + landmark mask M_skin</text>
+  <text x="900" y="124" font-size="10.8" font-weight="700" fill="#0f172a">A. Detail-Gap Skin Gate (v1.1.0)</text>
+  <text x="900" y="140" font-size="10" fill="#475569">• Measures AI vs. post-LUT face ΔL</text>
+  <text x="900" y="154" font-size="10" fill="#475569">• High natural contrast → calm_w = 0</text>
+  <text x="900" y="168" font-size="10" fill="#475569">  (preserves rich natural skin chroma)</text>
+  <text x="900" y="182" font-size="10" fill="#475569">• Synthetic highlight gap → gentle damp</text>
 
-  <!-- Arrow 2 -> 5 and 3 -> 5 (base) -->
-  <line x1="475" y1="137" x2="522" y2="137" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="900" y="210" font-size="10.8" font-weight="700" fill="#0f172a">B. Highlight Shoulder &amp; Cast Lock</text>
+  <text x="900" y="226" font-size="10" fill="#475569">• Pure-L* shoulder protects &gt;98% peaks</text>
+  <text x="900" y="240" font-size="10" fill="#475569">• Per-person L* + c_scale ∈ [0.93, 1.03]</text>
+  <text x="900" y="254" font-size="10" fill="#475569">• Warm skin protected from blue shadows</text>
 
-  <!-- Stage 6: Piecewise 65^3 Lab LUT -->
-  <rect x="526" y="258" width="245" height="114" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.6"/>
-  <rect x="526" y="258" width="245" height="24" rx="8" fill="#15803d"/>
-  <text x="648.5" y="274" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">6. Shared-Anchored Dual 65³ Lab LUT</text>
-  <text x="538" y="302" font-size="11" font-weight="600" fill="#0f172a">3-Thread Parallel Residual Lattice Fit</text>
-  <text x="538" y="319" font-size="10.2" fill="#475569">• Sinkhorn OT (40 clusters) + 3-scale blend</text>
-  <text x="538" y="334" font-size="10.2" fill="#475569">• 2-pass IRLS + 5× inner-face skin weight</text>
-  <text x="538" y="349" font-size="10.2" fill="#475569">• Bi-Lipschitz L* [0.45, 1.65] + L*&gt;78/93 guard</text>
-  <text x="538" y="364" font-size="10.2" fill="#475569">• Evaluated at FULL native resolution</text>
+  <text x="900" y="282" font-size="10.8" font-weight="700" fill="#0f172a">C. Noise-Gated Micro-Grain</text>
+  <text x="900" y="298" font-size="10" fill="#475569">• Only injected if Stage 3 ran</text>
+  <text x="900" y="312" font-size="10" fill="#475569">• Clean RAWs stay σ = 0.000</text>
 
-  <!-- Arrows into 6 -->
-  <line x1="493" y1="315" x2="522" y2="315" stroke="#b45309" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
-  <line x1="648.5" y1="190" x2="648.5" y2="254" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <rect x="900" y="346" width="218" height="64" rx="6" fill="#eef2ff" stroke="#818cf8" stroke-width="1.2"/>
+  <text x="1009" y="368" text-anchor="middle" font-size="10.8" font-weight="700" fill="#312e81">EXIF-Sorted Full-Res Output</text>
+  <text x="1009" y="384" text-anchor="middle" font-size="9.8" fill="#3730a3">16-bit TIFF / high-quality JPEG</text>
+  <text x="1009" y="398" text-anchor="middle" font-size="9.8" fill="#3730a3">Zero synthetic pixels in output</text>
 
-  <!-- Arrow 6 -> 7 -->
-  <line x1="771" y1="315" x2="812" y2="315" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <!-- Fork from Preconditioning (2) down to Lower Semantic Branch (4) -->
+  <path d="M 426 200 L 426 248 L 144 248 L 144 276" fill="none" stroke="#b45309" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
+  <text x="150" y="241" font-size="9.3" font-weight="700" fill="#92400e">Semantic Proxy (≤1024 px aspect-exact)</text>
 
-  <!-- Stage 7: Refinement & Export -->
-  <rect x="816" y="130" width="276" height="242" rx="8" fill="#ffffff" stroke="#4338ca" stroke-width="1.6"/>
-  <rect x="816" y="130" width="276" height="26" rx="8" fill="#3730a3"/>
-  <text x="954" y="147" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">7. Full-Res Calibration &amp; Export</text>
+  <!-- Box 4 Lower: Generative Reference -->
+  <rect x="28" y="280" width="240" height="148" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <rect x="28" y="280" width="240" height="24" rx="8" fill="#b45309"/>
+  <text x="148" y="296" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">4. Generative Color Oracle</text>
+  <text x="40" y="322" font-size="10.8" font-weight="600" fill="#0f172a">FLUX.2-klein-4B (1024 px Edit)</text>
+  <text x="40" y="339" font-size="10" fill="#475569">• Neutral photographic prompt</text>
+  <text x="40" y="353" font-size="10" fill="#475569">• Faces targeted near ~70% L*</text>
+  <text x="40" y="367" font-size="10" fill="#475569">• init_strength = 0.60, cfg = 1.0</text>
+  <text x="40" y="381" font-size="10" fill="#475569">• Proposes exposure &amp; palette R_gen</text>
+  <text x="40" y="395" font-size="10" fill="#475569">• Discarded after Stage 7 stats</text>
+  <text x="40" y="414" font-size="9.5" font-weight="600" fill="#92400e">(Never exported directly to disk)</text>
 
-  <text x="830" y="178" font-size="11" font-weight="600" fill="#0f172a">A. Skin &amp; Per-Person Calibration</text>
-  <text x="830" y="194" font-size="10.5" fill="#475569">• YuNet inner-face ellipse, chroma [0.78, 1.02]</text>
-  <text x="830" y="209" font-size="10.5" fill="#475569">• Per-person L* + c_scale ∈ [0.93, 1.03]</text>
+  <line x1="268" y1="354" x2="302" y2="354" stroke="#b45309" stroke-width="1.8" marker-end="url(#arrow-accent)"/>
 
-  <text x="830" y="236" font-size="11" font-weight="600" fill="#0f172a">B. Highlight Protection &amp; Tone Guards</text>
-  <text x="830" y="252" font-size="10.5" fill="#475569">• Soft L* highlight guard + shadow cast lock</text>
-  <text x="830" y="267" font-size="10.5" fill="#475569">• &gt;98% clipping: 4.394% → 0.016% mean</text>
+  <!-- Box 5 Lower: Spatial Matting & Decoupled Tone Curves -->
+  <rect x="306" y="280" width="252" height="148" rx="8" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="306" y="280" width="252" height="24" rx="8" fill="#0f766e"/>
+  <text x="432" y="296" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">5. Spatial Matte &amp; Tone Decomposition</text>
+  <text x="318" y="322" font-size="10.8" font-weight="600" fill="#0f172a">Foreground / Background Split</text>
+  <text x="318" y="339" font-size="10" fill="#475569">• Apple Vision + Fast Guided Filter M_fg</text>
+  <text x="318" y="353" font-size="10" fill="#475569">• Per-person zoomed mask refinement</text>
+  <text x="318" y="367" font-size="10" fill="#475569">• Decoupled monotonic FG &amp; BG 1D L*</text>
+  <text x="318" y="381" font-size="10" fill="#475569">  curves (highlight-guarded above L*&gt;72)</text>
+  <text x="318" y="395" font-size="10" fill="#475569">• Preserves backlit sky while lifting shade</text>
 
-  <text x="830" y="294" font-size="11" font-weight="600" fill="#0f172a">C. Adaptive High-ISO Micro-Grain</text>
-  <text x="830" y="310" font-size="10.5" fill="#475569">• σ = 0 at low ISO (ISO 100–125)</text>
-  <text x="830" y="325" font-size="10.5" fill="#475569">• σ = 0.23–0.47 at eff. ISO 8k–13.5k</text>
+  <line x1="558" y1="354" x2="592" y2="354" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
 
-  <rect x="830" y="338" width="248" height="24" rx="4" fill="#eef2ff" stroke="#818cf8" stroke-width="1"/>
-  <text x="954" y="354" text-anchor="middle" font-size="10.5" font-weight="700" fill="#312e81">16-bit TIFF / EXIF-Sorted JPEG (zero hallucination)</text>
+  <!-- Box 6 Lower: Shared-Anchored Dual 65^3 Lab LUT -->
+  <rect x="596" y="280" width="252" height="148" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.6"/>
+  <rect x="596" y="280" width="252" height="24" rx="8" fill="#15803d"/>
+  <text x="722" y="296" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">6. Shared-Anchored Dual 65³ LUTs</text>
+  <text x="608" y="322" font-size="10.8" font-weight="600" fill="#0f172a">Smooth CIE L*a*b* Lattice Transform</text>
+  <text x="608" y="339" font-size="10" fill="#475569">• 40-cluster Sinkhorn OT prior fills gaps</text>
+  <text x="608" y="353" font-size="10" fill="#475569">• 3-scale Gaussians + 2-pass IRLS fit</text>
+  <text x="608" y="367" font-size="10" fill="#475569">• Shared anchor L_sh avoids matte seams</text>
+  <text x="608" y="381" font-size="10" fill="#475569">• 5× inner-face weight + Bi-Lipschitz L*</text>
+  <text x="608" y="395" font-size="10" fill="#475569">• Applied to clean full-res image x_clean</text>
 
-  <!-- Legend / Guarantees -->
-  <rect x="28" y="396" width="1064" height="54" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="44" y="418" font-size="11" font-weight="700" fill="#0f172a">Design Invariants:</text>
-  <text x="158" y="418" font-size="11" fill="#334155">1. Zero Generative Pixel Leakage — synthetic pixels never leave the color-statistics estimator.</text>
-  <text x="44" y="436" font-size="11" fill="#334155">2. Piecewise Spatial Consistency — separate FG/BG 65³ Lab lattices decouple studio/flash subjects from dark interiors without hard mask halos.</text>
+  <!-- Connect Noise Gate (3) into Matting (5) & LUT (6) cleanly -->
+  <path d="M 720 200 L 720 276" fill="none" stroke="#0284c7" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arrow-teal)"/>
+  <path d="M 720 218 L 438 218 L 438 276" fill="none" stroke="#0284c7" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arrow-teal)"/>
+  <text x="580" y="213" font-size="9.5" font-weight="600" fill="#0369a1">Full-Res Clean Base x_clean</text>
+  <line x1="848" y1="354" x2="882" y2="354" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Bottom Design Invariants Banner -->
+  <rect x="28" y="446" width="1104" height="62" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="44" y="466" font-size="10.8" font-weight="700" fill="#0f172a">Core Algorithmic Guarantees:</text>
+  <text x="44" y="483" font-size="10.2" fill="#334155">1. Zero Pixel Hallucination (100% of spatial frequencies stay on linear camera sensor)   ·   2. Clean-RAW Preservation (Immerkaer gate skips clean ISO files)</text>
+  <text x="44" y="499" font-size="10.2" fill="#334155">3. Contrast-Aware Skin Fidelity (luminance detail-gap gate spares crisp natural portraits while restraining flat-lit overshoot)</text>
 </svg>
