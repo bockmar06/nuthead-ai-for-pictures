@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Nuthead AI for Pictures — Technical Whitepaper (Mario Bock)</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 12mm 13mm 13mm 13mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.40;
+      font-size: 9.2pt;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+    }
+    .paper-header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .paper-kicker {
+      font-size: 8.5pt;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #b45309;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    h1 {
+      font-size: 16.5pt;
+      line-height: 1.22;
+      margin: 0 0 8px 0;
+      color: #0f172a;
+    }
+    .authors {
+      font-size: 9.5pt;
+      color: #334155;
+      margin: 0;
+    }
+    .authors strong { color: #0f172a; }
+    .abstract-box {
+      background: #f8fafc;
+      border-left: 3.5px solid #b45309;
+      padding: 10px 13px;
+      margin: 12px 0 14px 0;
+      font-size: 9.2pt;
+    }
+    .abstract-box h2 {
+      margin: 0 0 4px 0;
+      font-size: 10pt;
+      border: none;
+      padding: 0;
+      color: #0f172a;
+    }
+    h2 {
+      font-size: 11.8pt;
+      color: #0f172a;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3px;
+      margin: 16px 0 7px 0;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    h3 {
+      font-size: 10.1pt;
+      color: #1e293b;
+      margin: 11px 0 4px 0;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    p { margin: 0 0 7px 0; text-align: justify; }
+    ul, ol { margin: 4px 0 8px 18px; padding: 0; }
+    li { margin-bottom: 3px; }
+    code {
+      font-family: "SF Mono", Menlo, monospace;
+      font-size: 8.5pt;
+      background: #f1f5f9;
+      padding: 1px 3px;
+      border-radius: 2px;
+    }
+    .eq {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 4px;
+      padding: 6px 10px;
+      margin: 7px 0;
+      font-family: "SF Mono", Menlo, monospace;
+      font-size: 8.7pt;
+      text-align: center;
+      color: #0f172a;
+      break-inside: avoid;
+    }
+    blockquote {
+      margin: 7px 0;
+      padding: 7px 11px;
+      background: #fffbeb;
+      border-left: 3px solid #d97706;
+      font-size: 8.9pt;
+      font-style: italic;
+      color: #334155;
+      break-inside: avoid;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px 0;
+      font-size: 8.0pt;
+      break-inside: avoid;
+    }
+    th, td {
+      border-bottom: 1px solid #cbd5e1;
+      padding: 4px 4px;
+      text-align: left;
+    }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+      border-top: 1.5px solid #0f172a;
+    }
+    tr.mean-row td {
+      font-weight: 700;
+      border-top: 1.5px solid #0f172a;
+      border-bottom: 1.5px solid #0f172a;
+      background: #f8fafc;
+    }
+    figure {
+      margin: 10px 0 12px 0;
+      text-align: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    figure img {
+      max-width: 100%;
+      max-height: 215mm;
+      height: auto;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      display: block;
+      margin: 0 auto;
+    }
+    figcaption {
+      margin-top: 5px;
+      font-size: 8.3pt;
+      color: #475569;
+      text-align: left;
+      line-height: 1.35;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 10px 0 12px 0;
+      break-inside: avoid;
+    }
+    .kpi {
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      padding: 7px 9px;
+      background: #f8fafc;
+    }
+    .kpi-val {
+      font-size: 12.5pt;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .kpi-lbl {
+      font-size: 7.8pt;
+      color: #475569;
+      margin-top: 2px;
+    }
+    .license-box {
+      border: 1px solid #b45309;
+      background: #fffbeb;
+      border-radius: 5px;
+      padding: 8px 11px;
+      font-size: 8.7pt;
+      margin: 8px 0;
+      break-inside: avoid;
+    }
+    .refs {
+      font-size: 8.3pt;
+      line-height: 1.38;
+    }
+    .refs li { margin-bottom: 3px; }
+  </style>
+</head>
+<body>
+  <header class="paper-header">
+    <div class="paper-kicker">Technical Whitepaper · Open-Source RAW Image Processing</div>
+    <h1>Nuthead AI for Pictures: Full-Resolution RAW Development via Piecewise Neural-Reference Transfer and Pre-LUT CoreML Denoising</h1>
+    <p class="authors"><strong>Mario Bock</strong> — Independent Researcher · <code>https://github.com/bockmar06/nuthead-ai-for-pictures</code> · Nuthead AI Suite: <code>https://bewegtbild-bock.de/nuthead-ai</code> · December 2026</p>
+  </header>
+
+  <section class="abstract-box">
+    <h2>Abstract</h2>
+    <p>Direct generative image-to-image editing models demonstrate impressive aesthetic judgment in shadow recovery and tonal contrast, yet their synthetic outputs fail core requirements of professional RAW photography: spatial resolution is limited (&le; 1024 px), fine facial details and text drift subtly, highlights clip under aggressive latent decoding, and upscaling induces chromatic speckle. Conversely, purely parametric deterministic graders fail to adapt cleanly across mixed backlit, shaded, and studio lighting.</p>
+    <p>We introduce <strong>Nuthead AI for Pictures</strong>, a fully local Apple Silicon pipeline that runs <code>FLUX.2-klein-4B</code> (1024 px Q4_0 on Metal) strictly as a <em>non-exported color reference</em>. Full-resolution 16-bit camera data passes through linear-to-filmic preconditioning, <strong>pre-LUT SCUNet CoreML GPU denoising</strong> (2.52&times; faster than ANE split, 64 px tile overlap), dual Vision + Fast Guided Filter segmentation, and three parallel multi-scale <strong>65&sup3; CIE L*a*b* residual 3D LUTs</strong> regularized via a 40-cluster entropic Sinkhorn Optimal Transport prior, 2-pass IRLS robustness, 5&times; inner-face skin weighting, bi-Lipschitz monotonicity bounds, and warm-skin / neutral-shadow cast guards—followed by inner-face skin calibration, highlight shoulder protection, and ISO-adaptive micro-grain. Across seven full-resolution personal Sony RAW scenes (ILCE-7SM3, ILCE-7M3, ILCE-6500; shadow pushes up to 12.11&times;) plus burst culling evaluation, the system preserves 100% original sensor geometry, achieves a foreground median color match of <strong>&Delta;E<sub>76</sub> = 3.35</strong>, and cuts &gt;98% highlight clipping by <strong>275&times;</strong> vs. naive RAW (4.394% &rarr; 0.016%) and <strong>70&times;</strong> vs. raw generative output (1.115% &rarr; 0.016%) in <strong>134.56 s/photo</strong> mean total time. Finally, we outline how this architecture generalizes cleanly to real-time <strong>Log Video Color Grading</strong>.</p>
+  </section>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-val">0.0%</div><div class="kpi-lbl">Hallucinated Geometry (100% RAW sensor pixels)</div></div>
+    <div class="kpi"><div class="kpi-val">3.35 &Delta;E<sub>76</sub></div><div class="kpi-lbl">Mean Foreground Color Fit to Neural Reference</div></div>
+    <div class="kpi"><div class="kpi-val">0.016%</div><div class="kpi-lbl">Mean &gt;98% Clipping (down from 4.394% naive)</div></div>
+    <div class="kpi"><div class="kpi-val">134.6 s</div><div class="kpi-lbl">Mean End-to-End Time (12–24 MP Apple Silicon)</div></div>
+  </div>
+
+  <h2>1. Introduction &amp; Core Invariant</h2>
+  <p>Professional event, portrait, and documentary photography imposes three non-negotiable constraints: full sensor resolution (12–61 MP), untouched facial identity and fine texture, and highlight safety across white fabrics and sunlit skies. Generative image-to-image models solve high-level exposure and white-balance interpretation remarkably well, yet violate all three constraints whenever exported directly. Meanwhile, naive single-curve or single-LUT global color matching breaks down on scenes combining bright outdoors with shaded subjects.</p>
+  <p><strong>Design Invariant:</strong> <em>Generative pixels never enter the exported photograph.</em> Let X<sub>raw</sub> denote the linear 16-bit RAW frame, B<sub>1024</sub> its preconditioned 1024 px proxy, and R<sub>gen</sub> = G(B<sub>1024</sub>; p) the generative reference. We construct a spatially smoothed piecewise operator T<sub>&theta;</sub> parameterized by decoupled foreground/background 65&sup3; CIE L*a*b* lattices and inner-face calibrations so that Y = T<sub>&theta;</sub>(X<sub>clean</sub>, M<sub>fg</sub>) inherits the aesthetic grading of R<sub>gen</sub> while deriving every spatial edge strictly from denoised sensor signal X<sub>clean</sub>.</p>
+
+  <figure>
+    <img src="figures/fig1_pipeline_architecture.svg" alt="Figure 1: Pipeline Architecture" />
+    <figcaption><strong>Figure 1.</strong> End-to-end architecture of Nuthead AI for Pictures. SCUNet CoreML runs strictly before LUT estimation on the full-resolution preconditioned base, while FLUX.2-klein-4B executes solely on a 1024 px proxy to inform the piecewise 65&sup3; CIE Lab lattices.</figcaption>
+  </figure>
+
+  <h2>2. Stage 1: Multi-Format RAW Ingest, Culling &amp; Sensor Straightening</h2>
+  <h3>2.1 Extensible 16-Bit RAW Decode &amp; On-Click Offline-Safe Updater</h3>
+  <p>Each input file is decoded linearly in 16-bit (<code>raw_compat.py</code>) via Apple CoreImage (<code>nuthead-raw-decode</code>) paired with <code>rawpy</code>/LibRaw (camera WB, <code>gamma=(1,1)</code>, no auto-brightening). To future-proof newer camera models without shipping GPL binaries or silent telemetry, our desktop app exposes an explicit <strong>click-only</strong> updater fetching Darktable RawSpeed (<code>cameras.xml</code>), RawTherapee (<code>camconst.json</code>), and DNGLab vendor metadata, plus validated custom <code>.xml/.json/.toml</code> profile imports—completely blocked whenever Offline mode is active.</p>
+
+  <h3>2.2 Sharpness, Blink &amp; Chronological Burst Culling</h3>
+  <p>Before generative inference, frames are filtered via YuNet (<code>face_detection_yunet_2023mar.onnx</code>) subject-weighted Tenengrad/Laplacian focus, MediaPipe <code>face_landmarker.task</code> eye-aspect-ratio blink scoring, and chronological burst grouping (&Delta;t &le; 6 s). On our validation burst pair <code>A7S08235.ARW</code> vs. <code>A7S08238.ARW</code> (Sony ILCE-7SM3, ISO 1600, 3.44 s apart), both grouped into <code>group: 1</code>; <code>A7S08238</code> (<code>focus=0.0852, blink=0.1856</code>) was selected <em>"Best rated in burst"</em> over <code>A7S08235</code> (<code>focus=0.0884, blink=0.2610</code>).</p>
+
+  <h3>2.3 Sony Roll / Tilt Straightening</h3>
+  <p>Camera roll/tilt telemetry extracted from Sony MakerNote/EXIF metadata (<code>auto_straighten.py</code>) applies exact horizon-leveling rotation when enabled, preventing tilted indoor verticals and horizon drift before matting.</p>
+
+  <h2>3. Stage 2: Preconditioning &amp; Pre-LUT CoreML SCUNet Denoising</h2>
+  <p>Multi-threaded CPU bands (up to 8 threads) apply scene-adaptive linear-to-filmic preconditioning (<code>_apply_filmic_linear_gain</code>, pushing dark scenes up to 12.11&times;) identically to both B<sub>1024</sub> and the full-resolution base X<sub>base</sub>, lifting shadows cleanly toward balanced working contrast while protecting highlights.</p>
+  <p>Critically, <strong>SCUNet CoreML denoising executes BEFORE LUT construction</strong> on X<sub>base</sub> rather than after color transfer:</p>
+  <div class="eq">&alpha;<sub>denoise</sub> = clip(0.55 + 0.07 &middot; log<sub>2</sub>(max(ISO<sub>eff</sub>, 1200) / 1000), 0.55, 0.90), &nbsp;&nbsp; &tau;<sub>keep</sub> = 0.22, &nbsp;&nbsp; overlap = 64 px</div>
+  <p>Why GPU-only pre-LUT denoising? First, post-LUT denoising cannot undo high-ISO chromatic noise blotches after nonlinear 3D color stretching. Second, CPU OpenCV <code>fastNlMeans</code> is slower (<strong>56.76 s</strong> vs. <strong>40.72 s</strong> render on 12 MP <code>A7S08235</code>; <strong>81.28 s</strong> vs. <strong>74.64 s</strong> on 24 MP <code>DSC06724</code>) and softer. Third, forcing Apple CoreML <code>--compute gpu</code> runs <strong>2.52&times; faster</strong> than <code>.all</code> ANE/GPU hybrid mode (<strong>62.13 s</strong> vs. <strong>156.77 s</strong> on 33 MP frames), while 64 px overlap eliminates block seams (max 42.19/255 error seen at 32 px).</p>
+
+  <h2>4. Stage 3: Local 1024 px Generative Color Reference (sd-cli Metal)</h2>
+  <p><code>local_gen.py</code> invokes bundled <code>sd-cli</code> with <code>FLUX.2-klein-4B</code> (Q4_0) + <code>Qwen3-4B</code> (Q4_K_M) + <code>FLUX.2-VAE</code> at <code>init_strength = 0.60</code>, <code>steps = 4</code> (<code>sched_steps = 6</code>), <code>cfg_scale = 1.0</code>, using a fixed photographic quality base prompt:</p>
+  <blockquote>"Natural, gentle photo editing of this exact photograph as captured by a professional camera, with neutral, even contrast and gentle, restrained, realistic colors. Keep the original ambient exposure faithful to the input. Expose faces naturally at around 70% luminance with even, lifelike skin tones. Preserve fine detail in both highlights and shadows with clean white balance. Keep the exact people, expressions, clothing, background, and composition unchanged."</blockquote>
+  <ul>
+    <li><strong>Metal Inference Discoveries:</strong> Disabling <code>--vae-tiling</code> cuts runtime by <strong>15.02 s/photo</strong> (71.00 s &rarr; 55.98 s on 1024&times;688). Using <code>--mmap</code> on Metal Q4_0 causes severe weight corruption (MAE = 20.3/255), and enabling flash attention on VAE/text encoder washes out contrast (MAE = 20.3/255); setting <code>--attn-type off,diffusion=flash</code> preserves true contrast.</li>
+    <li><strong>Why 1024 px vs. 768 px (Ablation C):</strong> On <code>A7309392</code>, 768 px runs faster (36.82 s vs. 64.88 s gen) but leaves shadows under-lifted (L50 = 46.72 vs. 53.79) and softens multi-person chromatic statistics. At 1024 px, generation across all 7 scenes stayed tightly bounded at <strong>63.47–71.53 s</strong> (mean 65.93 s).</li>
+  </ul>
+
+  <h2>5. Stage 4: Dual Matting &amp; Shared-Anchored Piecewise 65&sup3; CIE Lab LUTs</h2>
+  <p>Foreground/background decomposition blends Apple Vision person mattes refined via Fast Guided Filtering (<code>r=16, eps=0.0012</code>) into decoupled FG/BG quantile tone curves (<code>fg_matte &gt; 0.65</code>). Next, <code>reference_grade.py</code> and <code>lut3d.py</code> train <strong>three 65&sup3; CIE Lab residual lattices in parallel</strong> (3 threads: 5.28 s &rarr; <strong>1.83 s</strong>, <strong>2.89&times;</strong> speedup): a 50/50 Shared anchor lattice, a Foreground lattice (<code>l_weight = 0.68</code>, <strong>5&times; inner-face skin weighting</strong>), and a Background lattice (<code>l_weight = 0.26</code>).</p>
+  <p>Unobserved voxels are regularized via a <strong>40-cluster entropic Sinkhorn Optimal Transport prior</strong> (180 iterations, weighted Lab cost <code>(&Delta;L/1.35)&sup2; + &Delta;a&sup2; + &Delta;b&sup2;</code>, &epsilon; = 210.0), blended across 3 separable Gaussian scales (<code>&sigma;<sub>f</sub>=(1.5,1.25,1.25)</code>, <code>&sigma;<sub>m</sub>=(2.6,2.8,2.8)</code>, <code>&sigma;<sub>c</sub>=(4.2,4.2,4.2)</code>), refined by 2-pass IRLS (<code>8.5 / max(err, 1.0)</code>), and strictly projected onto bi-Lipschitz luminance slopes <code>d<sub>L</sub> &isin; [0.45, 1.65]&Delta;<sub>step</sub></code> with L* &gt; 78/93 highlight guards and warm-skin / neutral-shadow blue-cast guards.</p>
+
+  <h2>6. Stage 5: Skin Calibration, Highlight Shoulder &amp; Adaptive Micro-Grain</h2>
+  <p>Over inner-face ellipses, 4-quartile chroma damping clipped to <code>[0.78, 1.02]</code> avoids generative orange cheek overshoot while per-person L* curves and <code>c<sub>scale</sub> &isin; [0.93, 1.03]</code> align portrait brightness. Smooth highlight protection caps &gt;98% clipping cleanly, and ISO-adaptive micro-grain adds organic film grain only at pushed sensitivity (<code>&sigma; = 0.0</code> for ISO 100–125; <code>0.097–0.467</code> for pushed effective ISO 6,335–13,524).</p>
+
+  <h2>7. Experimental Evaluation (Personal Sony RAW Benchmark)</h2>
+  <p>All published visuals and measurements use strictly <strong>eight personal Sony ARW photographs</strong> provided by the author (five ILCE-7M3 / ILCE-7SM3 portraits &amp; wedding captures, one backlit APS-C ILCE-6500 frame, one castle landscape with zero persons, plus the second frame of a burst pair):</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Sample</th><th>Camera</th><th>ISO</th><th>Push</th><th>Eff. ISO</th><th>Gen</th><th>Render</th><th>Total</th><th>SCUNet (Tiles)</th><th>&sigma;<sub>grain</sub></th><th>All &Delta;E</th><th>FG &Delta;E</th><th>&gt;98% Clip (Naive &rarr; Gen &rarr; Ours)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td><code>A7S08235</code></td><td>7SM3</td><td>1600</td><td>4.99&times;</td><td>13,524</td><td>65.76s</td><td>40.72s</td><td><strong>106.48s</strong></td><td>31.53s (70)</td><td>0.467</td><td>2.59</td><td>2.96</td><td>0.206% &rarr; 0.175% &rarr; <strong>0.000%</strong></td></tr>
+      <tr><td><code>DSC06724</code></td><td>6500</td><td>640</td><td>12.11&times;</td><td>8,366</td><td>63.47s</td><td>74.64s</td><td><strong>138.11s</strong></td><td>57.90s (126)</td><td>0.281</td><td>3.97</td><td>3.28</td><td>4.369% &rarr; 0.000% &rarr; <strong>0.000%</strong></td></tr>
+      <tr><td><code>KEF07129</code></td><td>7M3</td><td>100</td><td>2.28&times;</td><td>6,335</td><td>71.53s</td><td>70.31s</td><td><strong>141.84s</strong></td><td>57.30s (126)</td><td>0.097</td><td>2.25</td><td>—</td><td>0.000% &rarr; 0.000% &rarr; <strong>0.003%</strong></td></tr>
+      <tr><td><code>A7309525</code></td><td>7M3</td><td>125</td><td>7.31&times;</td><td>1,206</td><td>64.94s</td><td>88.48s</td><td><strong>153.42s</strong></td><td>68.79s (126)</td><td>0.000</td><td>3.19</td><td>1.93</td><td>7.153% &rarr; 0.018% &rarr; <strong>0.004%</strong></td></tr>
+      <tr><td><code>A7309392</code></td><td>7M3</td><td>1000</td><td>9.45&times;</td><td>12,055</td><td>64.88s</td><td>77.19s</td><td><strong>142.07s</strong></td><td>57.82s (126)</td><td>0.413</td><td>6.99</td><td>5.06</td><td>7.877% &rarr; 5.419% &rarr; <strong>0.082%</strong></td></tr>
+      <tr><td><code>A7309377</code></td><td>7M3</td><td>100</td><td>8.32&times;</td><td>901</td><td>65.50s</td><td>76.08s</td><td><strong>141.58s</strong></td><td>51.47s (126)</td><td>0.000</td><td>3.20</td><td>3.69</td><td>11.133% &rarr; 2.180% &rarr; <strong>0.021%</strong></td></tr>
+      <tr><td><code>IMG08424</code></td><td>7SM3</td><td>640</td><td>7.57&times;</td><td>8,141</td><td>65.40s</td><td>53.04s</td><td><strong>118.44s</strong></td><td>41.75s (70)</td><td>0.229</td><td>2.44</td><td>3.16</td><td>0.017% &rarr; 0.011% &rarr; <strong>0.002%</strong></td></tr>
+      <tr class="mean-row"><td>Mean (n=7)</td><td>—</td><td>—</td><td>7.43&times;</td><td>7,218</td><td>65.93s</td><td>68.64s</td><td>134.56s</td><td>52.37s</td><td>0.212</td><td>3.52</td><td>3.35</td><td>4.394% &rarr; 1.115% &rarr; 0.016%</td></tr>
+    </tbody>
+  </table>
+
+  <figure>
+    <img src="figures/fig2_hero_comparisons.jpg" alt="Figure 2: Hero Full-Resolution Progression" />
+    <figcaption><strong>Figure 2.</strong> Visual progression across five personal Sony ARWs (left to right: Linear RAW, Preconditioned Basis, 1024 px Neural Oracle, Full-Resolution Output). Warm stone sculpt in <code>KEF07129</code>, gown lace preservation in <code>A7309525</code>/<code>IMG08424</code>, and neutral skin accuracy transfer cleanly with zero pixel hallucination.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="figures/fig3_piecewise_ablation.jpg" alt="Figure 3: Dual LUT Ablation" />
+    <figcaption><strong>Figure 3.</strong> Ablation A — Single Global LUT vs. Dual FG/BG 65&sup3; LUT with Vision+Guided matte. On mixed-lighting <code>A7309392</code>, foreground &Delta;E<sub>76</sub> drops 30.8% (7.31 &rarr; 5.06) and &gt;98% clipping falls 6.5&times; (0.534% &rarr; 0.082%). On overcast <code>A7309525</code>, foreground &Delta;E<sub>76</sub> drops 71.2% (6.70 &rarr; 1.93).</figcaption>
+  </figure>
+
+  <figure>
+    <img src="figures/fig4_denoise_grain_1to1.jpg" alt="Figure 4: 1:1 Denoise and Micro-Grain Crops" />
+    <figcaption><strong>Figure 4.</strong> 1:1 crop comparison (<code>A7S08235</code> neutral wall, eff. ISO 13,524; <code>DSC06724</code> backlit ear/cheek, 12.11&times; push). Upscaled neural references exhibit diffusion color speckle; OpenCV fallback is both slower and mushier; Pre-LUT SCUNet GPU + adaptive micro-grain retains crisp photographic texture.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="figures/fig5_highlights_skin.jpg" alt="Figure 5: Highlight Protection and Skin Calibration" />
+    <figcaption><strong>Figure 5.</strong> Direct-sunlight highlight shoulder and skin chroma damping. White dresses, cake icing, and skin highlights in <code>A7309377</code>/<code>IMG08424</code>/<code>A7S08235</code> stay clean (&le; 0.021% &gt;98% vs. 2.18% in raw neural references and 11.13% in naive RAW).</figcaption>
+  </figure>
+
+  <figure>
+    <img src="figures/fig6_performance_charts.svg" alt="Figure 6: Performance and Ablation Charts" />
+    <figcaption><strong>Figure 6.</strong> Per-image runtime breakdown, verified kernel optimizations (SCUNet GPU 2.52&times;, direct VAE -15.02 s, parallel 65&sup3; LUTs 2.89&times;), Dual LUT &Delta;E<sub>76</sub> gains, and &gt;98% highlight protection metrics.</figcaption>
+  </figure>
+
+  <h2>8. Limitations &amp; Generalization to Log Video Grading</h2>
+  <p><strong>Honest Constraints:</strong> Because our transfer operates strictly in color/tone space via smooth 3D lattices, non-local generative relighting or synthetic directional shadows are intentionally attenuated rather than hallucinated. Extreme monochromatic club LEDs remain ambiguous in 3D CIE Lab without spatial priors, and FLUX.2-klein-4B execution requires Apple Silicon with &ge; 16 GB RAM (~2.2 min/photo; smaller/Intel machines automatically use local culling).</p>
+  <p><strong>Outlook — Neural-Reference Transfer for Log Video (S-Log3, Apple Log, ARRI LogC3/C4):</strong> Every stage above translates naturally from 16-bit still RAWs to 10/12-bit Log cinema footage: (1) exact inverse log OETF + gamut linearization yields the shared working space; (2) <strong>only 1–3 keyframes per cut</strong> require a ~65 s generative pass, making grading cost independent of clip length; (3) the learned 65&sup3;/33&sup3; lattices export directly as standard <code>.cube</code> 3D LUTs evaluated natively on GPU at <strong>&gt;120 fps</strong> in Final Cut Pro or DaVinci Resolve; and (4) cross-shot Sinkhorn OT alignment plus optical-flow matte propagation prevent flicker across camera cuts. Active development toward this integrated video grading &amp; timeline workflow continues in the full <strong>Nuthead AI</strong> suite (<code>https://bewegtbild-bock.de/nuthead-ai</code>).</p>
+
+  <h2>9. Licensing &amp; Open-Source Attribution</h2>
+  <div class="license-box">
+    <strong>Mario Bock Permissive Commercial &amp; Prominent UI Attribution License (v1.0):</strong> Commercial products, plugins, and services may freely incorporate and adapt these algorithms provided copyright/LICENSE/NOTICE files remain intact and any GUI/CLI Initiation Interface prominently displays: <em>"Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)"</em>. The standalone macOS release removes standalone video/audio CLI tools (<code>ffmpeg</code>, <code>ffprobe</code>, <code>parakeet</code>, <code>node</code>), transparently documents <code>opencv-python-headless</code>'s upstream wheel dylibs in <code>THIRD_PARTY_NOTICES.md</code> (supporting <code>-DWITH_FFMPEG=OFF</code> for strict copyleft-free source builds), and downloads FLUX.2-klein-4B (Apache-2.0) separately on user demand.
+  </div>
+
+  <h2>References</h2>
+  <ol class="refs">
+    <li>Black Forest Labs (2026). <em>FLUX.2-klein-4B Flow-Matched Image Editing Weights (Apache-2.0)</em>. Hugging Face.</li>
+    <li>J. Lee (2025). <em>stable-diffusion.cpp: Pure C/C++ Metal Diffusion &amp; Flow-Matching Engine (MIT)</em>. GitHub.</li>
+    <li>K. Zhang et al. (2023). <em>Practical Blind Denoising via Swin-Conv-UNet and Data Synthesis (SCUNet, Apache-2.0)</em>. MIR.</li>
+    <li>Apple Inc. (2025). <em>Vision Framework, CoreImage CIRAWFilter, and CoreML GPU Runtime</em>. macOS Developer Docs.</li>
+    <li>C. Lugaresi et al. (2019). <em>MediaPipe Face Landmarker &amp; OpenCV Zoo YuNet (Apache-2.0 / MIT)</em>.</li>
+    <li>D. Coffin &amp; LibRaw LLC (2025). <em>LibRaw &amp; Darktable RawSpeed Camera Database (CDDL-1.0 / LGPL-2.1)</em>.</li>
+    <li>M. Cuturi (2013). <em>Sinkhorn Distances: Lightspeed Computation of Optimal Transport</em>. NeurIPS.</li>
+  </ol>
+</body>
+</html>

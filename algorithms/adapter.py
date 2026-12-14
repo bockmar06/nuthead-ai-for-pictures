@@ -1,0 +1,859 @@
+#!/usr/bin/env python3
+"""Headless adapter bridging Nuthead AI (Rust/Tauri) with the Python + CoreImage + FLUX.2-klein-4B pipeline."""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import threading
+import time
+from typing import Any
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+cv2.setNumThreads(1)
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from raw_compat import (
+    IMAGE_EXTENSIONS,
+    RAW_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    find_raw_decode_bin,
+    inject_override_site_packages,
+    probe_file,
+    decode_image_16bit,
+)
+from photo_core import choose_edit, fingerprint, focus, group_and_select, tone
+from local_gen import DEFAULT_EDIT_PROMPT, fast_local_grade, find_sd_cli, generate_flux2_reference, resolve_flux2_files
+from reference_grade import prepare_basis_preview, render_with_reference
+
+
+def _is_en(req: dict[str, Any]) -> bool:
+    return str(req.get("uiLanguage") or "de").lower().startswith("en")
+
+
+def emit(obj: dict[str, Any]) -> None:
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def safe_output_dir(sources: list[dict[str, Any]], output: Path, en: bool = False) -> Path:
+    out = output.resolve()
+    for src in sources:
+        p = Path(src["path"]).resolve()
+        src_dir = p if p.is_dir() else p.parent
+        if src_dir == out:
+            raise ValueError(
+                "Output folder is identical to an input folder — please choose a dedicated (sub)folder."
+                if en
+                else "Ausgabeordner ist identisch mit einem Eingabeordner — bitte einen eigenen (Unter-)Ordner wählen."
+            )
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def collect_source_files(
+    sources: list[dict[str, Any]],
+    source_mode: str = "all",
+    exclude_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    seen: set[Path] = set()
+    items: list[dict[str, Any]] = []
+    companion_jpegs: dict[tuple[Path, str], Path] = {}
+    all_candidates: list[tuple[Path, str]] = []
+    ex_resolved = exclude_dir.resolve() if exclude_dir is not None else None
+
+    skip_dirs = {"fcpbundle", "fcpcache", "photoslibrary", "imovielibrary", "app", "photolibrary", ".nuthead-work", "tiff"}
+    for src in sources:
+        p = Path(src["path"])
+        kind = src.get("kind") or ("folder" if p.is_dir() else "file")
+        recursive = bool(src.get("recursive", True))
+        if kind == "file":
+            if p.is_file() and not p.name.startswith("._") and p.suffix.lower() in SUPPORTED_EXTENSIONS:
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    all_candidates.append((rp, rp.name))
+        elif kind == "folder" and p.is_dir():
+            iterator = p.rglob("*") if recursive else p.iterdir()
+            for child in sorted(iterator):
+                if child.name.startswith("._") or child.name.startswith("."):
+                    continue
+                if child.is_dir():
+                    continue
+                if any(part.lower().split(".")[-1] in skip_dirs for part in child.parts):
+                    continue
+                if child.is_file() and child.suffix.lower() in SUPPORTED_EXTENSIONS:
+                    rp = child.resolve()
+                    if ex_resolved is not None and (rp.parent == ex_resolved or ex_resolved in rp.parents):
+                        continue
+                    if rp not in seen:
+                        seen.add(rp)
+                        try:
+                            rel = str(rp.relative_to(p.resolve()))
+                        except ValueError:
+                            rel = rp.name
+                        all_candidates.append((rp, rel))
+
+    for rp, _ in all_candidates:
+        if rp.suffix.lower() in (".jpg", ".jpeg"):
+            companion_jpegs[(rp.parent, rp.stem.lower())] = rp
+
+    raw_stems = {(rp.parent, rp.stem.lower()) for rp, _ in all_candidates if rp.suffix.lower() in RAW_EXTENSIONS}
+
+    for rp, rel in all_candidates:
+        ext = rp.suffix.lower()
+        is_raw = ext in RAW_EXTENSIONS
+        if source_mode == "raw_only" and not is_raw:
+            continue
+        if source_mode == "jpeg_only" and is_raw:
+            continue
+        # Pair RAW + companion camera JPEG instead of duplicating the same shutter click
+        if source_mode in ("all", "raw_prefer") and not is_raw and ext in (".jpg", ".jpeg") and (rp.parent, rp.stem.lower()) in raw_stems:
+            continue
+        comp = companion_jpegs.get((rp.parent, rp.stem.lower())) if is_raw else None
+        fid = hashlib.sha256(str(rp).encode()).hexdigest()[:16]
+        items.append(dict(
+            id=fid,
+            path=str(rp),
+            relative=rel,
+            companionJpeg=str(comp) if comp else None,
+            isRaw=is_raw,
+        ))
+    return items
+
+
+def matches_pattern(name: str, patterns: list[str]) -> bool:
+    low = name.lower()
+    for pat in patterns:
+        p = pat.strip().lower()
+        if not p:
+            continue
+        if "*" in p or "?" in p:
+            if fnmatch.fnmatch(low, p):
+                return True
+        elif p in low:
+            return True
+    return False
+
+
+def apply_filters(probed: list[dict[str, Any]], filters: dict[str, Any]) -> list[dict[str, Any]]:
+    inc_names = [s for s in filters.get("includeNames", []) if s and s.strip()]
+    exc_names = [s for s in filters.get("excludeNames", []) if s and s.strip()]
+    inc_orients = {o.lower() for o in filters.get("includeOrientations", []) if o}
+    cameras = [c.strip().lower() for c in filters.get("cameras", []) if c and c.strip()]
+
+    out = []
+    for item in probed:
+        name = item["name"]
+        if inc_names and not matches_pattern(name, inc_names):
+            continue
+        if exc_names and matches_pattern(name, exc_names):
+            continue
+        if inc_orients and item.get("orientation", "").lower() not in inc_orients:
+            continue
+        if cameras and not any(c in (item.get("camera") or "").lower() for c in cameras):
+            continue
+        out.append(item)
+    return out
+
+
+_worker_local = threading.local()
+
+
+def analyze_for_culling(
+    entry: dict[str, Any],
+    models_dir: Path,
+    raw_decode_bin: Path | None,
+    overrides_dir: Path | None,
+) -> dict[str, Any]:
+    from faces_cpu import FacesCPU
+
+    if not hasattr(_worker_local, "faces"):
+        _worker_local.faces = FacesCPU(models_dir)
+    path = Path(entry["path"])
+    comp_jpeg = Path(entry["companionJpeg"]) if entry.get("companionJpeg") else None
+
+    if (comp_jpeg and comp_jpeg.is_file()) or path.suffix.lower() in IMAGE_EXTENSIONS:
+        src_img = comp_jpeg if (comp_jpeg and comp_jpeg.is_file()) else path
+        with Image.open(src_img) as im:
+            rgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+        faces = _worker_local.faces.analyze(rgb, camera_jpeg=True)
+        h, w = rgb.shape[:2]
+        factor = min(1.0, 1200.0 / max(h, w, 1))
+        small = cv2.resize(rgb, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
+        main = [f for f in faces if f["primary"]]
+        score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+    else:
+        linear16, dec = decode_image_16bit(
+            path, half=True, exposure=0.25, gamma=(1, 1), raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
+        )
+        if dec.startswith("rawpy") or dec == "apple-ciraw":
+            linear = linear16.astype(np.float32) * (4.0 / 65535.0)
+            faces = _worker_local.faces.analyze(linear, camera_jpeg=False)
+            h, w = linear.shape[:2]
+            factor = min(1.0, 1200.0 / max(h, w, 1))
+            reduced = cv2.resize(linear, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
+            small = tone(reduced, choose_edit(reduced, []))
+            main = [f for f in faces if f["primary"]]
+            score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+        else:
+            rgb = np.right_shift(linear16, 8).astype(np.uint8)
+            faces = _worker_local.faces.analyze(rgb, camera_jpeg=True)
+            h, w = rgb.shape[:2]
+            factor = min(1.0, 1200.0 / max(h, w, 1))
+            small = cv2.resize(rgb, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
+            main = [f for f in faces if f["primary"]]
+            score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+
+    blink = max((f["blink"] for f in main if f["blink"] is not None), default=0.0)
+    frontal = float(np.mean([f["frontal"] or 0.0 for f in main])) if main else 0.0
+    smile = float(np.mean([f["smile"] or 0.0 for f in main])) if main else 0.0
+    sharp_score = score_focus / (score_focus + 0.04)
+    score = 0.78 * sharp_score + 0.15 * (1.0 - blink) + 0.04 * frontal + 0.03 * smile
+    fp = fingerprint(small)
+
+    return dict(
+        id=entry["id"],
+        path=entry["path"],
+        relative=entry["relative"],
+        companionJpeg=entry.get("companionJpeg"),
+        captured=entry.get("captured"),
+        captureText=entry.get("captureText"),
+        camera=entry.get("camera") or "unknown",
+        orientation=entry.get("orientation") or "landscape",
+        iso=entry.get("iso") or 0,
+        faces=faces,
+        main_faces=len(main),
+        focus=float(score_focus),
+        blink=float(blink),
+        smile=float(smile),
+        frontal=float(frontal),
+        score=float(score),
+        fingerprint=fp,
+        review=bool(not main or any(not f["landmarks"] for f in main) or blink > 0.55),
+    )
+
+
+def format_target_stem(naming: dict[str, Any], index: int) -> str:
+    prefix = str(naming.get("prefix") or "Foto").strip() or "Foto"
+    # Sanitize filesystem-unsafe characters
+    prefix = "".join(c for c in prefix if c not in "/\\:*?\"<>|").strip() or "Foto"
+    sep = str(naming.get("separator", "_"))
+    if sep not in ("_", "-", " ", ""):
+        sep = "_"
+    digits = int(naming.get("digits", 3))
+    digits = max(2, min(6, digits))
+    start_num = max(0, int(naming.get("startNumber", 1)))
+    num = start_num + index
+    return f"{prefix}{sep}{num:0{digits}d}"
+
+
+def cmd_scan(req: dict[str, Any]) -> None:
+    overrides_dir = inject_override_site_packages(req.get("overridesDir"))
+    raw_decode_bin = find_raw_decode_bin(req.get("rawDecodeBin"))
+    sources = req.get("sources", [])
+    source_mode = req.get("sourceMode", "all")
+
+    candidates = collect_source_files(sources, source_mode=source_mode)
+    emit({"type": "paths", "total": len(candidates)})
+
+    probed = []
+    unreadable_raws = []
+
+    def _probe(item: dict[str, Any]) -> dict[str, Any]:
+        info = probe_file(Path(item["path"]), raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir)
+        info["id"] = item["id"]
+        info["relative"] = item["relative"]
+        info["companionJpeg"] = item.get("companionJpeg")
+        return info
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for idx, info in enumerate(pool.map(_probe, candidates), 1):
+            probed.append(info)
+            if info["isRaw"] and not info["readable"]:
+                unreadable_raws.append({
+                    "path": info["path"],
+                    "name": info["name"],
+                    "ext": info["ext"],
+                    "camera": info["camera"],
+                    "make": info["make"],
+                    "model": info["model"],
+                    "error": info["error"],
+                })
+            emit({"type": "scan", "done": idx, "total": len(candidates), "item": info})
+
+    cameras = sorted({p["camera"] for p in probed if p.get("camera") and p["camera"] != "unknown"})
+    emit({
+        "type": "summary",
+        "total": len(probed),
+        "rawCount": sum(1 for p in probed if p["isRaw"]),
+        "readable": sum(1 for p in probed if p["readable"]),
+        "unreadableRaws": unreadable_raws,
+        "cameras": cameras,
+        "items": probed,
+    })
+
+
+def prepare_and_cull(req: dict[str, Any]):
+    en = _is_en(req)
+    overrides_dir = inject_override_site_packages(req.get("overridesDir"))
+    raw_decode_bin = find_raw_decode_bin(req.get("rawDecodeBin"))
+    sources = req.get("sources", [])
+    out_dir = safe_output_dir(sources, Path(req["outputPath"]), en=en)
+    work_dir = out_dir / ".nuthead-work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    filters = req.get("filters", {})
+    source_mode = filters.get("sourceMode", "all")
+    candidates = collect_source_files(sources, source_mode=source_mode, exclude_dir=out_dir)
+    if not candidates:
+        raise RuntimeError("No supported image files found." if en else "Keine unterstützten Bilddateien gefunden.")
+
+    emit({
+        "type": "progress",
+        "progress": 0.04,
+        "stage": "photo_scan",
+        "message": f"Checking {len(candidates)} photos…" if en else f"Prüfe {len(candidates)} Bilder…",
+    })
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        probed = list(pool.map(lambda it: {**probe_file(Path(it["path"]), raw_decode_bin, overrides_dir), **it}, candidates))
+
+    filtered = apply_filters(probed, filters)
+    if not filtered:
+        raise RuntimeError(
+            "No photos remained after applying filters."
+            if en
+            else "Nach Anwendung der Filter sind keine Bilder übrig geblieben."
+        )
+
+    unreadable = [p for p in filtered if p["isRaw"] and not p["readable"]]
+    if unreadable:
+        raise RuntimeError(
+            (
+                f"{len(unreadable)} RAW file(s) could not be read (e.g. {unreadable[0]['name']} / {unreadable[0]['camera']}). "
+                "Please run the RAW update in Step 3 or import a camera profile XML."
+            )
+            if en
+            else (
+                f"{len(unreadable)} RAW-Datei(en) konnten nicht gelesen werden (z. B. {unreadable[0]['name']} / {unreadable[0]['camera']}). "
+                "Bitte in Schritt 3 das RAW-Update ausführen oder eine Kameraprofil-XML laden."
+            )
+        )
+
+    culling = req.get("culling", {})
+    cull_enabled = bool(culling.get("enabled", True))
+    if cull_enabled:
+        models_dir = (HERE / "models") if (HERE / "models").is_dir() else (HERE.parent / "app/bundle-models")
+        records = []
+        total = len(filtered)
+        engine_cull = str(req.get("engine") or "flux2_local")
+        cull_start = 0.02 if engine_cull == "flux2_local" else 0.05
+        cull_span = 0.04 if engine_cull == "flux2_local" else (0.30 if engine_cull == "mcp_two_stage" else 0.75)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for i, rec in enumerate(pool.map(lambda e: analyze_for_culling(e, models_dir, raw_decode_bin, overrides_dir), filtered), 1):
+                records.append(rec)
+                emit({
+                    "type": "progress",
+                    "progress": cull_start + cull_span * (i / max(1, total)),
+                    "stage": "photo_cull",
+                    "message": (
+                        f"Culling photos ({i}/{total}): {Path(rec['path']).name}"
+                        if en
+                        else f"Sortiere Bilder aus ({i}/{total}): {Path(rec['path']).name}"
+                    ),
+                })
+
+        sensitivity = str(culling.get("sensitivity", "balanced"))
+        min_focus_map = {"soft": 0.015, "balanced": 0.025, "strict": 0.042}
+        raw_min_focus = float(culling.get("minFocus", 0.0) or 0.0)
+        # Guard against stale/uncalibrated legacy UI values (> 0.25 would reject almost all real camera photos)
+        if raw_min_focus > 0.25:
+            raw_min_focus = 0.0
+        if not culling.get("dropBlurry", True):
+            min_focus = 0.0
+        elif raw_min_focus > 0.0:
+            min_focus = raw_min_focus
+        else:
+            min_focus = min_focus_map.get(sensitivity, 0.025)
+
+        group_and_select(
+            records,
+            group_bursts=bool(culling.get("groupBursts", True)),
+            min_focus=min_focus,
+            drop_blinks=bool(culling.get("dropBlinks", True)),
+            lang="en" if en else "de",
+        )
+        # Never end up with 0 photos if strict thresholds dropped an entire set without bursts
+        if not any(r["selected"] for r in records) and records:
+            best_overall = max(records, key=lambda r: r["score"])
+            best_overall["selected"] = True
+            best_overall["cullTag"] = "kept_best"
+            best_overall["reason"] = "Highest-rated photo (minimum selection)" if en else "Bestbewertetes Foto (Mindestauswahl)"
+    else:
+        records = [
+            dict(
+                id=e["id"],
+                path=e["path"],
+                relative=e["relative"],
+                captured=e.get("captured"),
+                captureText=e.get("captureText"),
+                camera=e.get("camera") or "unknown",
+                orientation=e.get("orientation") or "landscape",
+                focus=0.0,
+                score=1.0,
+                group=idx + 1,
+                group_size=1,
+                selected=True,
+                review=False,
+                cullTag="kept_single",
+                reason="Culling disabled" if en else "Aussortierung deaktiviert",
+            )
+            for idx, e in enumerate(filtered)
+        ]
+
+    # Strict chronological ordering by original EXIF capture timestamp (fallback filename)
+    selected = sorted(
+        [r for r in records if r["selected"]],
+        key=lambda r: (r.get("captured") if r.get("captured") is not None else float("inf"), Path(r["path"]).name),
+    )
+
+    naming = req.get("naming", {})
+    for idx, r in enumerate(selected):
+        r["targetStem"] = format_target_stem(naming, idx)
+
+    (out_dir / "selection.json").write_text(
+        json.dumps({"records": [{k: v for k, v in r.items() if k != "fingerprint"} for r in records]}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir
+
+
+def write_final_report(out_dir: Path, records: list[dict[str, Any]], results: list[dict[str, Any]], warnings: list[str], en: bool = False) -> None:
+    by_path = {r["sourcePath"]: r for r in results}
+    csv_name = "Selection.csv" if en else "Auswahl.csv"
+    header = (
+        ["Source file", "Capture time", "Camera", "Selected", "Group", "Sharpness", "Score", "Reason", "Output file"]
+        if en
+        else ["Originaldatei", "Aufnahmezeit", "Kamera", "Auswahl", "Gruppe", "Schärfe", "Score", "Grund", "Zieldatei"]
+    )
+    with (out_dir / csv_name).open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(header)
+        for r in sorted(records, key=lambda x: (x.get("captured") if x.get("captured") is not None else float("inf"), Path(x["path"]).name)):
+            done = by_path.get(r["path"])
+            w.writerow([
+                r["path"],
+                r.get("captureText") or "",
+                r.get("camera") or "",
+                int(bool(r.get("selected"))),
+                r.get("group") or "",
+                round(r.get("focus") or 0.0, 4),
+                round(r.get("score") or 0.0, 4),
+                r.get("reason") or "",
+                (done or {}).get("outputFile") or (done or {}).get("outputJpg") or "",
+            ])
+    culling_summary = {
+        "totalInput": len(records),
+        "selectedCount": len(results),
+        "droppedBlurry": sum(
+            1
+            for r in records
+            if not r.get("selected")
+            and (r.get("cullTag") == "blurry" or "unscharf" in str(r.get("reason") or "").lower() or "blurry" in str(r.get("reason") or "").lower())
+        ),
+        "droppedBlinks": sum(
+            1
+            for r in records
+            if not r.get("selected")
+            and (r.get("cullTag") == "blink" or "augen" in str(r.get("reason") or "").lower() or "eyes" in str(r.get("reason") or "").lower())
+        ),
+        "droppedBurstDuplicates": sum(
+            1
+            for r in records
+            if not r.get("selected")
+            and (r.get("cullTag") == "burst_dup" or "alternative" in str(r.get("reason") or "").lower())
+        ),
+    }
+    (out_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "totalInput": len(records),
+                "selectedCount": len(results),
+                "cullingSummary": culling_summary,
+                "results": results,
+                "warnings": warnings,
+                "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def cull_only_copy(src: Path, out_dir: Path, stem: str) -> dict[str, Any]:
+    """Copy the untouched original file (keeping its exact extension) for pure culling workflows."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dst = out_dir / f"{stem}{src.suffix}"
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    shutil.copy2(src, tmp)
+    tmp.replace(dst)
+    return dict(outputFile=str(dst), outputJpg=str(dst), copiedOriginal=True)
+
+
+def _make_grade_progress_cb(
+    idx: int,
+    total: int,
+    out_name: str,
+    base_prog: float,
+    span: float,
+    en: bool,
+    avg_item_sec: float | None = None,
+    sub_base: float = 0.0,
+):
+    sub_scale = max(0.05, 1.0 - sub_base)
+
+    def _cb(phase: str) -> None:
+        if phase == "mask":
+            rel = 0.15
+            sub_frac = sub_base + sub_scale * 0.10
+            stage = "photo_mask"
+            msg = (
+                f"Analyzing subject & light ({idx}/{total}): {out_name}"
+                if en
+                else f"Analysiere Motiv & Licht ({idx}/{total}): {out_name}"
+            )
+        elif phase == "denoise":
+            rel = 0.35
+            sub_frac = sub_base + sub_scale * 0.28
+            stage = "photo_denoise"
+            msg = (
+                f"Denoising RAW data ({idx}/{total}): {out_name}"
+                if en
+                else f"Entrausche RAW-Daten ({idx}/{total}): {out_name}"
+            )
+        else:
+            rel = 0.72
+            sub_frac = sub_base + sub_scale * 0.80
+            stage = "photo_grade"
+            msg = (
+                f"Applying look to RAW ({idx}/{total}): {out_name}"
+                if en
+                else f"Übertrage Look auf RAW ({idx}/{total}): {out_name}"
+            )
+        ev: dict[str, Any] = {
+            "type": "progress",
+            "progress": min(0.985, base_prog + rel * span),
+            "stage": stage,
+            "message": msg,
+            "itemIndex": idx,
+            "itemTotal": total,
+            "itemSubFrac": round(min(0.96, sub_frac), 3),
+        }
+        if avg_item_sec is not None:
+            ev["avgItemSec"] = round(avg_item_sec, 2)
+        emit(ev)
+
+    return _cb
+
+
+def cmd_run(req: dict[str, Any]) -> None:
+    en = _is_en(req)
+    out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir = prepare_and_cull(req)
+    engine = req.get("engine", "flux2_local")
+    prompt = str(req.get("prompt") or "").strip()
+    strength = float(req.get("strength", 1.0))
+    allow_crop = bool(req.get("allowCrop", True))
+    export_tiff = bool(req.get("exportTiff", False))
+    model_dir = req.get("modelDir")
+    sd_cli_bin = req.get("sdCliBin")
+    vision_masks_bin = req.get("visionMasksBin")
+    denoise_bin = req.get("denoiseBin")
+    denoise_model = req.get("denoiseModel")
+
+    if engine == "flux2_local" and (find_sd_cli(sd_cli_bin) is None or resolve_flux2_files(model_dir) is None):
+        raise RuntimeError(
+            (
+                "The local AI image model has not been downloaded yet. "
+                "Please download it in Step 3 or choose 'Cull photos only'."
+            )
+            if en
+            else (
+                "Das lokale KI-Bildmodell ist noch nicht vollständig geladen. "
+                "Bitte in Schritt 3 nachladen oder „Nur aussortieren“ wählen."
+            )
+        )
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    total = len(selected)
+    item_secs: list[float] = []
+
+    for idx, r in enumerate(selected, 1):
+        t_item0 = time.time()
+        src = Path(r["path"])
+        stem = r["targetStem"]
+        out_jpg = out_dir / f"{stem}.jpg"
+        out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
+        recent = sorted(item_secs[-12:])
+        avg_sec = float(recent[len(recent) // 2]) if recent else None
+
+        if engine == "flux2_local":
+            per_span = 0.925 / max(1, total)
+            base_prog = 0.06 + 0.925 * ((idx - 1) / max(1, total))
+            ev_gen: dict[str, Any] = {
+                "type": "progress",
+                "progress": base_prog,
+                "stage": "photo_gen",
+                "message": (
+                    f"AI reference ({idx}/{total}): {src.name} → {out_jpg.name}"
+                    if en
+                    else f"KI-Referenz ({idx}/{total}): {src.name} → {out_jpg.name}"
+                ),
+                "itemIndex": idx,
+                "itemTotal": total,
+                "itemSubFrac": 0.0,
+            }
+            if avg_sec is not None:
+                ev_gen["avgItemSec"] = round(avg_sec, 2)
+            emit(ev_gen)
+            ref_img = generate_flux2_reference(
+                src,
+                work_dir / "refs",
+                prompt,
+                model_dir=model_dir,
+                sd_cli_bin=sd_cli_bin,
+                raw_decode_bin=raw_decode_bin,
+                overrides_dir=overrides_dir,
+            )
+            prog_cb = _make_grade_progress_cb(
+                idx,
+                total,
+                out_jpg.name,
+                base_prog + 0.30 * per_span,
+                0.70 * per_span,
+                en,
+                avg_item_sec=avg_sec,
+                sub_base=0.30,
+            )
+            res = render_with_reference(
+                src,
+                ref_img,
+                out_jpg,
+                output_tiff=out_tiff,
+                strength=strength,
+                allow_crop=allow_crop,
+                raw_decode_bin=raw_decode_bin,
+                overrides_dir=overrides_dir,
+                vision_masks_bin=vision_masks_bin,
+                denoise_bin=denoise_bin,
+                denoise_model=denoise_model,
+                progress_cb=prog_cb,
+            )
+            if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
+                warnings.append(
+                    f"{src.name}: Crop ignored ({res['registration']['fallback']})"
+                    if en
+                    else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
+                )
+        else:
+            per_span = 0.185 / max(1, total)
+            base_prog = 0.80 + 0.185 * ((idx - 1) / max(1, total))
+            dst_name = f"{stem}{src.suffix}"
+            ev_cp: dict[str, Any] = {
+                "type": "progress",
+                "progress": base_prog,
+                "stage": "photo_copy",
+                "message": (
+                    f"Copying selection ({idx}/{total}): {src.name} → {dst_name}"
+                    if en
+                    else f"Kopiere Auswahl ({idx}/{total}): {src.name} → {dst_name}"
+                ),
+                "itemIndex": idx,
+                "itemTotal": total,
+                "itemSubFrac": 0.0,
+            }
+            if avg_sec is not None:
+                ev_cp["avgItemSec"] = round(avg_sec, 2)
+            emit(ev_cp)
+            res = cull_only_copy(src, out_dir, stem)
+
+        item_secs.append(max(0.05, time.time() - t_item0))
+        res["index"] = idx - 1
+        res["sourcePath"] = str(src)
+        res["captureText"] = r.get("captureText")
+        results.append(res)
+
+    write_final_report(out_dir, records, results, warnings, en=en)
+    emit({
+        "type": "done",
+        "outputDir": str(out_dir),
+        "exportedCount": len(results),
+        "warnings": warnings,
+        "reportPath": str(out_dir / "report.json"),
+    })
+
+
+def cmd_prepare_mcp(req: dict[str, Any]) -> None:
+    en = _is_en(req)
+    out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir = prepare_and_cull(req)
+    previews_dir = Path(req.get("previewsDir") or (out_dir / "mcp_previews")).resolve()
+    previews_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest_items = []
+    total = len(selected)
+    for idx, r in enumerate(selected):
+        src = Path(r["path"])
+        p_path = previews_dir / f"{r['targetStem']}_basis.jpg"
+        emit({
+            "type": "progress",
+            "progress": 0.36 + 0.54 * ((idx + 1) / max(1, total)),
+            "stage": "photo_prepare_mcp",
+            "message": (
+                f"Preparing preview for MCP ({idx + 1}/{total}): {src.name}"
+                if en
+                else f"Bereite Vorschau für MCP vor ({idx + 1}/{total}): {src.name}"
+            ),
+        })
+        _, tw, th, exp = prepare_basis_preview(
+            src, p_path, max_edge=512, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
+        )
+        manifest_items.append({
+            "photoIndex": idx,
+            "sourcePath": str(src),
+            "fileName": src.name,
+            "previewPath": str(p_path),
+            "width": tw,
+            "height": th,
+            "camera": r.get("camera"),
+            "captureText": r.get("captureText"),
+            "targetStem": r["targetStem"],
+            "firstPassExposure": round(exp, 3),
+        })
+
+    manifest_path = previews_dir / "manifest.json"
+    manifest_path.write_text(json.dumps({"items": manifest_items}, ensure_ascii=False, indent=2), encoding="utf-8")
+    emit({
+        "type": "prepared",
+        "outputDir": str(out_dir),
+        "previewsDir": str(previews_dir),
+        "manifestPath": str(manifest_path),
+        "items": manifest_items,
+        "selectedCount": len(manifest_items),
+        "totalScanned": len(records),
+    })
+
+
+def cmd_finish_mcp(req: dict[str, Any]) -> None:
+    en = _is_en(req)
+    overrides_dir = inject_override_site_packages(req.get("overridesDir"))
+    raw_decode_bin = find_raw_decode_bin(req.get("rawDecodeBin"))
+    vision_masks_bin = req.get("visionMasksBin")
+    denoise_bin = req.get("denoiseBin")
+    denoise_model = req.get("denoiseModel")
+    out_dir = Path(req["outputDir"]).resolve()
+    items = req["items"]
+    refs = req["references"]  # dict {str(photoIndex): path} or list of {"photoIndex": i, "referencePath": p}
+    if isinstance(refs, list):
+        ref_map = {int(entry["photoIndex"]): Path(entry["referencePath"]) for entry in refs}
+    else:
+        ref_map = {int(k): Path(v) for k, v in refs.items()}
+
+    strength = float(req.get("strength", 1.0))
+    allow_crop = bool(req.get("allowCrop", True))
+    export_tiff = bool(req.get("exportTiff", False))
+    records = json.loads((out_dir / "selection.json").read_text(encoding="utf-8")).get("records", []) if (out_dir / "selection.json").is_file() else []
+
+    results = []
+    warnings = []
+    total = len(items)
+    for idx, item in enumerate(items, 1):
+        p_idx = int(item["photoIndex"])
+        src = Path(item["sourcePath"])
+        stem = item["targetStem"]
+        out_jpg = out_dir / f"{stem}.jpg"
+        out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
+        per_span = 0.09 / max(1, total)
+        base_prog = 0.90 + 0.09 * ((idx - 1) / max(1, total))
+        ref_path = ref_map.get(p_idx)
+        if ref_path is not None and ref_path.is_file():
+            prog_cb = _make_grade_progress_cb(idx, total, out_jpg.name, base_prog, per_span, en)
+            res = render_with_reference(
+                src,
+                ref_path,
+                out_jpg,
+                output_tiff=out_tiff,
+                strength=strength,
+                allow_crop=allow_crop,
+                raw_decode_bin=raw_decode_bin,
+                overrides_dir=overrides_dir,
+                vision_masks_bin=vision_masks_bin,
+                denoise_bin=denoise_bin,
+                denoise_model=denoise_model,
+                progress_cb=prog_cb,
+            )
+            if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
+                warnings.append(
+                    f"{src.name}: Crop ignored ({res['registration']['fallback']})"
+                    if en
+                    else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
+                )
+        else:
+            res = cull_only_copy(src, out_dir, stem)
+            warnings.append(
+                f"{src.name}: No reference provided — original file copied."
+                if en
+                else f"{src.name}: Keine Referenz übergeben — Originaldatei kopiert."
+            )
+        res["index"] = p_idx
+        res["sourcePath"] = str(src)
+        res["captureText"] = item.get("captureText")
+        results.append(res)
+
+    write_final_report(out_dir, records, results, warnings, en=en)
+    emit({
+        "type": "done",
+        "outputDir": str(out_dir),
+        "exportedCount": len(results),
+        "warnings": warnings,
+        "reportPath": str(out_dir / "report.json"),
+    })
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--scan", action="store_true")
+    group.add_argument("--run", action="store_true")
+    group.add_argument("--prepare-mcp", action="store_true")
+    group.add_argument("--finish-mcp", action="store_true")
+    args = parser.parse_args()
+    req = json.loads(sys.stdin.read())
+    if args.scan:
+        cmd_scan(req)
+    elif args.run:
+        cmd_run(req)
+    elif args.prepare_mcp:
+        cmd_prepare_mcp(req)
+    elif args.finish_mcp:
+        cmd_finish_mcp(req)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        emit({"type": "error", "error": str(exc)})
+        sys.exit(1)

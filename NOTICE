@@ -1,0 +1,12 @@
+Nuthead AI for Pictures — RAW Neural-Reference Transfer Research & Implementation
+Copyright (c) 2026 Mario Bock (Independent Researcher)
+Repository: https://github.com/bockmar06/nuthead-ai-for-pictures
+Full Suite: https://bewegtbild-bock.de/nuthead-ai
+
+REQUIRED ATTRIBUTION NOTICE (see LICENSE Section 3):
+Any derivative application or service using or building upon these algorithms
+must display the following notice prominently in the UI view where the user
+starts or configures the algorithm:
+
+  Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms
+  https://github.com/bockmar06/nuthead-ai-for-pictures

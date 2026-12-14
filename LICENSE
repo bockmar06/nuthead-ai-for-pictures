@@ -1,0 +1,81 @@
+Copyright (c) 2026 Mario Bock
+All source code, algorithms, weights adaptations, and documentation authored by
+Mario Bock in this repository are licensed under the terms below.
+
+================================================================================
+MARIO BOCK PERMISSIVE COMMERCIAL & PROMINENT UI ATTRIBUTION LICENSE (v1.0)
+================================================================================
+
+1. Definitions
+
+   "Software" means the source code, algorithms, mathematical formulations,
+   scripts, reference implementations, and accompanying documentation made
+   available by the Licensor (Mario Bock) in this repository, excluding
+   third-party components listed in THIRD_PARTY_NOTICES.md (which remain governed
+   by their respective open-source licenses).
+
+   "Derivative Product" means any software application, plugin, web service,
+   API, CLI tool, model pipeline, or commercial or non-commercial distribution
+   that incorporates, adapts, translates, or otherwise builds upon the
+   algorithms or Software (including the RAW linear-to-filmic pre-conditioning,
+   piecewise dual-region CIE Lab 3D LUT reconstruction, hue-wedged skin-tone
+   calibration, pre-LUT neural denoising orchestration, or adaptive micro-grain
+   formulations).
+
+   "Initiation Interface" means the visible graphical user interface, web UI,
+   settings panel, or primary user-facing screen in which an end user enables,
+   configures, or triggers the execution of the Software or Derivative Product
+   (or, for headless CLI/API products without a GUI, the primary CLI banner/help
+   output and API documentation).
+
+2. Grant of Copyright & Patent License (Commercial Use Permitted)
+
+   Subject to the conditions of Section 3, Licensor hereby grants You a
+   perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   copyright and patent license to use, reproduce, prepare Derivative Products
+   of, publicly display, perform, sublicense, and distribute the Software and
+   Derivative Products, including for **commercial** products and services.
+
+   For clarity, the Licensor (Mario Bock) retains all ownership rights and
+   unrestricted rights to use, commercialize, relicense, or distribute the
+   Software and derivative works, including inside proprietary products such as
+   Nuthead AI (https://bewegtbild-bock.de/nuthead-ai).
+
+3. Mandatory Prominent User-Interface Attribution Condition
+
+   As an express condition of the license grant in Section 2:
+
+   (a) You must retain all copyright notices, this LICENSE file, and the
+       accompanying NOTICE file in all source and binary distributions.
+
+   (b) PROMINENT UI ATTRIBUTION REQUIREMENT: Any Derivative Product with a
+       graphical or interactive user interface MUST display a clear, legible,
+       unobscured attribution notice directly in the Initiation Interface where
+       the user configures or starts the algorithm (for example, directly above or
+       adjacent to the Start/Process control or algorithm selector — NOT solely
+       hidden in a separate About modal, footer link, or license file), reading:
+
+       "Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer
+        Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)"
+
+   (c) If the Derivative Product is purely command-line or server-based, the
+       exact notice in Section 3(b) must be printed in `--help` / version output
+       and prominently included in user-facing documentation.
+
+4. Third-Party Components
+
+   Third-party libraries, models, and runtimes used by or bundled with this
+   project are NOT covered by this license and remain governed solely by their
+   respective open-source licenses documented in THIRD_PARTY_NOTICES.md and
+   licenses/third-party/. Users downloading external model weights (e.g.,
+   FLUX.2-klein-4B, Qwen3-4B) separately must comply with those models'
+   upstream licenses (Apache-2.0).
+
+5. Disclaimer of Warranty & Limitation of Liability
+
+   UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING, THE SOFTWARE IS
+   PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+   EITHER EXPRESS OR IMPLIED, INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR
+   CONDITIONS OF TITLE, NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
+   PARTICULAR PURPOSE. IN NO EVENT AND UNDER NO LEGAL THEORY SHALL THE LICENSOR
+   BE LIABLE FOR DAMAGES ARISING OUT OF THIS LICENSE OR THE USE OF THE SOFTWARE.

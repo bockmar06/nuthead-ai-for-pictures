@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nuthead AI for Pictures</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="standalone-photo-body">
+  <header id="top-bar" class="top-bar">
+    <div class="top-bar-left">
+      <img src="assets/nuthead-logo.png" alt="Nuthead AI" class="standalone-brand-logo" />
+      <div class="standalone-brand-copy">
+        <div class="standalone-brand-row">
+          <span class="standalone-brand-title">Nuthead AI for Pictures</span>
+          <span class="hero-version">v1.0.0</span>
+        </div>
+        <span class="standalone-brand-sub" data-i18n="brandTagline">Open-Source RAW Culling &amp; Neural-Reference Color Transfer · By Mario Bock</span>
+      </div>
+    </div>
+
+    <div class="top-bar-right">
+      <button id="btn-suite-link" type="button" class="top-suite-pill" data-external-url="https://bewegtbild-bock.de/nuthead-ai" title="https://bewegtbild-bock.de/nuthead-ai">
+        <span data-i18n="fullSuiteCta">Full Nuthead AI Suite ↗</span>
+      </button>
+
+      <label class="top-toggle-pill" data-i18n-title="offlineTitle">
+        <input id="chk-offline" type="checkbox" />
+        <span data-i18n="offlineLabel">Offline</span>
+      </label>
+
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button id="btn-lang-en" type="button" class="lang-btn active" data-lang="en">EN</button>
+        <button id="btn-lang-de" type="button" class="lang-btn" data-lang="de">DE</button>
+      </div>
+
+      <button id="btn-legal-modal" type="button" class="top-icon-btn" data-i18n-title="legalTitle" aria-label="License &amp; Legal">
+        <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="8"/><path d="M10 9v5"/><circle cx="10" cy="6" r="0.6" fill="currentColor"/></svg>
+      </button>
+
+      <div class="workspace-tabs">
+        <button id="tab-btn-new" type="button" class="ws-tab active" data-i18n="tabEditor">Photo Pipeline</button>
+        <button id="tab-btn-projects" type="button" class="ws-tab">
+          <span data-i18n="tabJobs">Jobs</span>
+          <span id="queue-count-badge" class="queue-pill hidden">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="screen-photo" class="mode-screen">
+    <div class="mode-wrap photo-wrap">
+      <div class="mode-header">
+        <div>
+          <h1 data-i18n="photoTitle">Photo Processing</h1>
+          <p class="mode-desc" data-i18n="photoDescription">Culls blurry &amp; closed-eye shots, optionally edits photos locally with AI, and renames them chronologically.</p>
+        </div>
+        <div class="photo-stepper" role="tablist" aria-label="Steps">
+          <button type="button" class="step-pill active" data-photo-step="1"><span>1</span> <span data-i18n="photoTabInput">Input</span></button>
+          <button type="button" class="step-pill" data-photo-step="2"><span>2</span> <span data-i18n="photoTabFilter">Filter &amp; Culling</span></button>
+          <button type="button" class="step-pill" data-photo-step="3"><span>3</span> <span data-i18n="photoTabModel">RAW &amp; Processing</span></button>
+          <button type="button" class="step-pill" data-photo-step="4"><span>4</span> <span data-i18n="photoTabNaming">Naming &amp; Start</span></button>
+        </div>
+      </div>
+
+      <!-- STEP 1: INPUT -->
+      <section id="photo-pane-1" class="photo-pane">
+        <div class="surface-card">
+          <div class="card-head-row">
+            <div>
+              <h2 data-i18n="photoSourcesTitle">Input folders &amp; photos</h2>
+              <p class="card-sub" data-i18n="photoSourcesHelp">Drag RAW &amp; image folders or individual photos here (CR2, CR3, NEF, ARW, DNG, RAF, RW2, ORF, JPG, TIFF, HEIC…).</p>
+            </div>
+            <button id="photo-add-sources" type="button" class="btn-secondary" data-i18n="photoPickSourcesBtn">+ Add folders / files</button>
+          </div>
+          <div id="photo-dropzone" class="photo-dropzone">
+            <div id="photo-source-grid" class="broll-source-grid"></div>
+          </div>
+        </div>
+
+        <div class="step-footer">
+          <span class="photo-estimate muted-inline"></span>
+          <button id="btn-photo-next-1" type="button" class="btn-primary" data-i18n="nextStep">Next →</button>
+        </div>
+      </section>
+
+      <!-- STEP 2: FILTERS & CULLING -->
+      <section id="photo-pane-2" class="photo-pane hidden">
+        <div class="surface-card">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="photo-source-mode" data-i18n="photoSourceModeLabel">RAW / JPEG preference</label>
+              <select id="photo-source-mode" class="text-input">
+                <option value="raw_prefer" data-i18n="photoModeRawPrefer">Prefer RAW (JPG fallback)</option>
+                <option value="raw_only" data-i18n="photoModeRawOnly">RAW files only</option>
+                <option value="jpeg_only" data-i18n="photoModeJpegOnly">JPEG / non-RAW only</option>
+                <option value="all" data-i18n="photoModeAll">All supported images (RAW + JPG)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" data-i18n="orientLabel">Orientation</label>
+              <div id="photo-orientation-chips" class="chip-row">
+                <button type="button" class="chip-btn active" data-orient="all" data-i18n="orientAll">All</button>
+                <button type="button" class="chip-btn" data-orient="landscape" data-i18n="orientLandscape">Landscape</button>
+                <button type="button" class="chip-btn" data-orient="portrait" data-i18n="orientPortrait">Portrait</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid-2 mt-12">
+            <div>
+              <label class="field-label" for="photo-include-names" data-i18n="includeNamesLabel">Include filename patterns (optional)</label>
+              <input id="photo-include-names" type="text" class="text-input" placeholder="e.g. A7*, IMG_*" data-i18n-ph="includeNamesPh" />
+            </div>
+            <div>
+              <label class="field-label" for="photo-exclude-names" data-i18n="excludeNamesLabel">Exclude filename patterns</label>
+              <input id="photo-exclude-names" type="text" class="text-input" placeholder="e.g. *_test*, *_bak*" data-i18n-ph="excludeNamesPh" />
+            </div>
+          </div>
+
+          <div class="mt-14">
+            <label class="field-label" data-i18n="photoDetectedCameras">Detected cameras</label>
+            <div id="photo-camera-chips" class="chip-row"></div>
+          </div>
+        </div>
+
+        <div class="surface-card mt-14">
+          <div class="card-head-row">
+            <div>
+              <h2 data-i18n="photoCullingTitle">Automatic culling (pre-filtering)</h2>
+              <p class="card-sub" data-i18n="photoCullingSub">Removes blurry shots, closed-eye portraits and picks the sharpest frame per burst group.</p>
+            </div>
+            <label class="switch-row">
+              <input id="photo-culling-enabled" type="checkbox" checked />
+              <span data-i18n="photoCullingEnable">Automatically cull blurry shots, blinks &amp; burst duplicates</span>
+            </label>
+          </div>
+
+          <div id="photo-cull-details" class="cull-details mt-12">
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label" for="photo-cull-sensitivity" data-i18n="photoCullSensitivity">Strictness</label>
+                <select id="photo-cull-sensitivity" class="text-input">
+                  <option value="soft" data-i18n="photoSensSoft">Soft (keeps more)</option>
+                  <option value="balanced" selected data-i18n="photoSensBalanced">Balanced</option>
+                  <option value="strict" data-i18n="photoSensStrict">Strict (top sharpness only)</option>
+                </select>
+              </div>
+              <div>
+                <div class="range-head">
+                  <label class="field-label" for="photo-min-focus" data-i18n="photoMinFocus">Minimum focus</label>
+                  <span id="photo-min-focus-val" class="mono-val">Auto</span>
+                </div>
+                <input id="photo-min-focus" type="range" min="0" max="0.06" step="0.002" value="0" class="range-input" />
+              </div>
+            </div>
+            <div class="check-row-wrap mt-12">
+              <label class="check-pill"><input id="photo-drop-blurry" type="checkbox" checked /> <span data-i18n="photoDropBlurry">Discard blurry / shaken photos</span></label>
+              <label class="check-pill"><input id="photo-drop-blinks" type="checkbox" checked /> <span data-i18n="photoDropBlinks">Discard photos with closed eyes</span></label>
+              <label class="check-pill"><input id="photo-group-bursts" type="checkbox" checked /> <span data-i18n="photoGroupBursts">Group bursts (keep best shot only)</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="step-footer">
+          <button id="btn-photo-prev-2" type="button" class="btn-secondary" data-i18n="prevStep">← Back</button>
+          <span class="photo-estimate muted-inline"></span>
+          <button id="btn-photo-next-2" type="button" class="btn-primary" data-i18n="nextStep">Next →</button>
+        </div>
+      </section>
+
+      <!-- STEP 3: RAW & PROCESSING -->
+      <section id="photo-pane-3" class="photo-pane hidden">
+        <div class="surface-card">
+          <div class="card-head-row">
+            <div>
+              <h2 data-i18n="photoRawCheckTitle">RAW compatibility &amp; scan</h2>
+              <p class="card-sub" data-i18n="photoRawCheckSub">Checks all RAW files locally on your Mac. If newer cameras are missing, fetch updates on click.</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-photo-rescan" type="button" class="btn-secondary" data-i18n="photoRescanBtn">Re-check RAWs</button>
+              <button id="btn-photo-open-raw-modal" type="button" class="btn-secondary" data-i18n="photoOpenRawModalBtn">Update RAW support…</button>
+            </div>
+          </div>
+          <div class="scan-status-line mt-10">
+            <span id="photo-raw-summary" class="scan-summary">Add folders or photos in step 1.</span>
+            <span id="photo-scan-status" class="muted-inline"></span>
+          </div>
+        </div>
+
+        <div class="surface-card mt-14">
+          <h2 data-i18n="photoModelSectionTitle">Processing</h2>
+          <p class="card-sub" data-i18n="photoModelSectionSub">Runs completely locally on your Mac — no photos leave your computer.</p>
+
+          <!-- Mandatory Prominent Attribution Banner (LICENSE Section 3(b)) -->
+          <div class="attribution-banner mt-12">
+            <div class="attribution-copy">
+              <strong>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms</strong>
+              <span class="attribution-links">
+                <button type="button" class="link-btn" data-external-url="https://github.com/bockmar06/nuthead-ai-for-pictures">GitHub &amp; Whitepaper ↗</button>
+                <span class="sep-dot">·</span>
+                <button type="button" class="link-btn" data-external-url="https://bewegtbild-bock.de/nuthead-ai" data-i18n="fullSuiteLinkText">More video &amp; Final Cut tools in Nuthead AI ↗</button>
+              </span>
+            </div>
+          </div>
+
+          <div class="engine-grid mt-12">
+            <div class="engine-card is-selected" data-photo-engine="flux2_local">
+              <div class="engine-head">
+                <h3 data-i18n="photoEngineFluxTitle">Cull &amp; AI photo editing</h3>
+                <span id="photo-flux-badge" class="status-badge">Checking…</span>
+              </div>
+              <p class="engine-desc" data-i18n="photoEngineFluxDesc">Culls blurry and closed-eye shots and edits the selected photos locally on your Mac.</p>
+
+              <div id="photo-flux-config-wrap" class="photo-flux-config mt-10">
+                <p id="photo-flux-unsupported-note" class="warn-note hidden"></p>
+                <p id="photo-flux-offline-note" class="warn-note hidden" data-i18n="photoFluxOfflineNote">Offline mode active — download disabled. Pick a local model folder or use “Cull only”.</p>
+                <div class="photo-model-actions">
+                  <button id="photo-flux-dl-btn" type="button" class="btn-primary" data-i18n="photoFluxDownloadBtn">Download AI model (~5.1 GB)</button>
+                  <button id="photo-flux-cancel-btn" type="button" class="btn-secondary hidden" data-i18n="photoFluxCancelDlBtn">Cancel download</button>
+                  <button id="photo-flux-pick-dir-btn" type="button" class="btn-secondary" data-i18n="photoFluxPickDirBtn">Choose existing folder…</button>
+                </div>
+                <div id="photo-flux-progress-wrap" class="dl-progress-wrap hidden mt-10">
+                  <div class="dl-progress-bar"><div id="photo-flux-progress-fill" class="dl-progress-fill" style="width:0%"></div></div>
+                  <div id="photo-flux-progress-text" class="dl-progress-text"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="engine-card" data-photo-engine="cull_only">
+              <div class="engine-head">
+                <h3 data-i18n="photoEngineFastTitle">Cull only</h3>
+                <span class="status-badge is-ready" data-i18n="photoCullReadyBadge">Ready</span>
+              </div>
+              <p class="engine-desc" data-i18n="photoEngineFastDesc">Only filters out blurry shots, blinks, and burst duplicates and copies the selected original files untouched.</p>
+            </div>
+          </div>
+
+          <div id="photo-ai-options-wrap" class="mt-14">
+            <div class="preset-row">
+              <button type="button" class="chip-btn" data-photo-preset="natural" data-i18n="photoPresetNatural">Natural / Editorial</button>
+              <button type="button" class="chip-btn" data-photo-preset="warm" data-i18n="photoPresetWarm">Warm / Film look</button>
+              <button type="button" class="chip-btn" data-photo-preset="crisp" data-i18n="photoPresetCrisp">Crisp / Contrast</button>
+            </div>
+            <label class="field-label mt-10" for="photo-prompt" data-i18n="photoPromptLabel">Additional style / look (optional)</label>
+            <input id="photo-prompt" type="text" class="text-input" placeholder="e.g. Warm / film look, gentle contrast…" data-i18n-ph="photoPromptPh" />
+            <p class="muted-note mt-6" data-i18n="photoPromptBaseNote">Always active automatically: natural skin tones, balanced exposure, highlight protection, and original subject preservation. Additional style notes are optional.</p>
+
+            <div class="form-grid-2 mt-12">
+              <div>
+                <div class="range-head">
+                  <label class="field-label" for="photo-strength" data-i18n="photoStrengthLabel">Look strength</label>
+                  <span id="photo-strength-val" class="mono-val">80 %</span>
+                </div>
+                <input id="photo-strength" type="range" min="0.2" max="1.0" step="0.05" value="0.80" class="range-input" />
+              </div>
+              <div class="check-col">
+                <label class="check-pill"><input id="photo-allow-crop" type="checkbox" checked /> <span data-i18n="photoAllowCrop">Apply smart crop / straightening</span></label>
+                <label class="check-pill"><input id="photo-export-tiff" type="checkbox" /> <span data-i18n="photoExportTiff">Also export lossless 16-bit TIFF</span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="step-footer">
+          <button id="btn-photo-prev-3" type="button" class="btn-secondary" data-i18n="prevStep">← Back</button>
+          <span class="photo-estimate muted-inline"></span>
+          <button id="btn-photo-next-3" type="button" class="btn-primary" data-i18n="nextStep">Next →</button>
+        </div>
+      </section>
+
+      <!-- STEP 4: NAMING & START -->
+      <section id="photo-pane-4" class="photo-pane hidden">
+        <div class="surface-card">
+          <h2 data-i18n="photoOutputTitle">Output folder &amp; project</h2>
+          <div class="form-grid-2 mt-10">
+            <div>
+              <label class="field-label" for="photo-project-name" data-i18n="projectNameLabel">Project name</label>
+              <input id="photo-project-name" type="text" class="text-input" />
+            </div>
+            <div>
+              <label class="field-label" for="photo-output-path" data-i18n="photoOutputLabel">Output folder</label>
+              <div class="path-picker-row">
+                <input id="photo-output-path" type="text" class="text-input" placeholder="Choose destination folder for exported photos…" data-i18n-ph="photoOutputPh" />
+                <button id="photo-pick-output" type="button" class="btn-secondary" data-i18n="photoChooseOutputBtn">Choose folder</button>
+              </div>
+            </div>
+          </div>
+          <p id="photo-overlap-warn" class="warn-note hidden mt-8" data-i18n="photoOverlapWarn">Output folder is identical to an input folder — please choose a separate folder or subfolder.</p>
+        </div>
+
+        <div class="surface-card mt-14">
+          <h2 data-i18n="photoNamingTitle">Naming scheme</h2>
+          <div class="form-grid-4 mt-10">
+            <div>
+              <label class="field-label" for="photo-name-prefix" data-i18n="photoPrefixLabel">Name prefix</label>
+              <input id="photo-name-prefix" type="text" class="text-input" value="Event" />
+            </div>
+            <div>
+              <label class="field-label" for="photo-name-sep" data-i18n="photoSepLabel">Separator</label>
+              <select id="photo-name-sep" class="text-input">
+                <option value="_" data-i18n="photoSepUnderscore">Underscore (_)</option>
+                <option value="-" data-i18n="photoSepDash">Hyphen (-)</option>
+                <option value=" " data-i18n="photoSepSpace">Space ( )</option>
+                <option value="" data-i18n="photoSepNone">None</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="photo-name-digits" data-i18n="photoDigitsLabel">Digits</label>
+              <select id="photo-name-digits" class="text-input">
+                <option value="3" data-i18n="photoDigits3">3 digits (001, 002…)</option>
+                <option value="4" selected data-i18n="photoDigits4">4 digits (0001, 0002…)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="photo-name-start" data-i18n="photoStartNumLabel">Start number</label>
+              <input id="photo-name-start" type="number" min="0" value="1" class="text-input" />
+            </div>
+          </div>
+
+          <h3 id="photo-preview-heading" class="mt-14 field-label" data-i18n="photoPreviewHeading">Preview</h3>
+          <div id="photo-naming-preview" class="photo-naming-preview"></div>
+        </div>
+
+        <div class="attribution-inline mt-12">
+          <span>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (<code>github.com/bockmar06/nuthead-ai-for-pictures</code>)</span>
+        </div>
+
+        <div class="step-footer">
+          <button id="btn-photo-prev-4" type="button" class="btn-secondary" data-i18n="prevStep">← Back</button>
+          <span class="photo-estimate muted-inline"></span>
+          <button id="btn-photo-start" type="button" class="btn-primary" data-i18n="photoStartBtn">Start photo processing</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- JOBS / QUEUE SCREEN -->
+  <main id="screen-projects" class="mode-screen hidden">
+    <div class="mode-wrap photo-wrap">
+      <div class="mode-header">
+        <div>
+          <h1 data-i18n="jobsHeading">Processing Jobs</h1>
+          <p class="mode-desc" data-i18n="jobsSub">Live progress, runtime estimates, and exported output folders.</p>
+        </div>
+        <button id="btn-new-from-jobs" type="button" class="btn-secondary" data-i18n="backToPipeline">← Photo Pipeline</button>
+      </div>
+      <div id="jobs-list" class="jobs-list mt-14"></div>
+    </div>
+  </main>
+
+  <!-- RAW COMPATIBILITY MODAL -->
+  <dialog id="photo-raw-modal" class="app-dialog">
+    <div class="dialog-head">
+      <h2 data-i18n="photoRawModalTitle">Unreadable RAW files detected</h2>
+      <button id="btn-photo-raw-close" type="button" class="top-icon-btn" aria-label="Close">×</button>
+    </div>
+    <p class="muted-note" data-i18n="photoRawModalSub">These RAW files could not be decoded with the current camera profiles:</p>
+    <div id="photo-raw-list" class="photo-raw-list mt-10"></div>
+    <p id="photo-raw-offline-note" class="warn-note hidden mt-10" data-i18n="photoRawOfflineNote">Offline mode is active — automatic RAW profile updates are blocked.</p>
+    <p id="photo-raw-all-failed" class="warn-note hidden mt-10" data-i18n="photoRawAllFailed">All online sources failed. Load a custom camera definition (.xml, .json, or .toml).</p>
+    <div id="photo-raw-sources" class="mt-10"></div>
+    <p id="photo-raw-modal-feedback" class="muted-note mt-8"></p>
+    <div class="dialog-actions mt-14">
+      <button id="btn-photo-raw-auto-update" type="button" class="btn-primary" data-i18n="photoRawAutoBtn">Search automatically for RAW updates</button>
+      <button id="btn-photo-raw-upload" type="button" class="btn-secondary" data-i18n="photoRawUploadBtn">Load custom camera file (.xml / .json / .toml)</button>
+      <button id="btn-photo-raw-rescan" type="button" class="btn-secondary" data-i18n="photoRawRescanClose">Re-check now</button>
+    </div>
+  </dialog>
+
+  <!-- LEGAL & LICENSES MODAL -->
+  <dialog id="legal-modal" class="app-dialog app-dialog-wide">
+    <div class="dialog-head">
+      <h2 data-i18n="legalModalTitle">Licenses &amp; Open-Source Notices</h2>
+      <button id="btn-legal-close" type="button" class="top-icon-btn" aria-label="Close">×</button>
+    </div>
+    <div class="legal-tabs mt-8">
+      <button type="button" class="chip-btn active" data-legal-tab="license">LICENSE</button>
+      <button type="button" class="chip-btn" data-legal-tab="notice">NOTICE</button>
+      <button type="button" class="chip-btn" data-legal-tab="thirdParty">THIRD_PARTY_NOTICES.md</button>
+    </div>
+    <pre id="legal-text" class="legal-pre mt-10"></pre>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+  <script src="photo-editor.js"></script>
+</body>
+</html>

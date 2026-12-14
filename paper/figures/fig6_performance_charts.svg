@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" width="1100" height="540" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <rect width="1100" height="540" rx="10" fill="#fafaf9" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="28" y="34" font-size="16" font-weight="700" fill="#0f172a">Figure 6. Quantitative Performance &amp; Quality Trade-offs (Measured on Apple Silicon 32 GB, Personal Sony RAW Benchmark)</text>
+  <text x="28" y="54" font-size="11.5" fill="#475569">All timings measured end-to-end on local Metal/CoreML execution; Dual FG/BG transfer consistently lowers perceptual ΔE₇₆ and prevents highlight clipping.</text>
+
+  <!-- LEFT PANEL: Per-Photo Stage Timing Stacked Bars -->
+  <rect x="28" y="76" width="520" height="250" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="44" y="100" font-size="13" font-weight="700" fill="#0f172a">A. End-to-End Runtime Breakdown (7 Personal RAWs, 1024px Ref)</text>
+
+  <!-- Legend -->
+  <rect x="44" y="112" width="12" height="10" rx="2" fill="#d97706"/>
+  <text x="61" y="121" font-size="10.5" fill="#334155">FLUX.2-klein-4B (sd-cli)</text>
+  <rect x="195" y="112" width="12" height="10" rx="2" fill="#0284c7"/>
+  <text x="212" y="121" font-size="10.5" fill="#334155">SCUNet CoreML (GPU)</text>
+  <rect x="338" y="112" width="12" height="10" rx="2" fill="#0f766e"/>
+  <text x="355" y="121" font-size="10.5" fill="#334155">Matting + 65³ LUT + Export</text>
+
+  <!-- Scale: max 170s -> width 300px (1s = 1.765px), start x=175 -->
+  <g font-size="10.5" fill="#334155">
+    <!-- A7S08235: gen 65.76, scunet 31.53, rest 9.19, total 106.48 -->
+    <text x="44" y="152" font-weight="600">A7S08235 (12MP)</text>
+    <rect x="175" y="140" width="116.0" height="16" fill="#d97706"/>
+    <rect x="291.0" y="140" width="55.6" height="16" fill="#0284c7"/>
+    <rect x="346.6" y="140" width="16.2" height="16" fill="#0f766e"/>
+    <text x="369" y="152" font-weight="600">106.5 s</text>
+
+    <!-- DSC06724: gen 63.47, scunet 57.90, rest 16.74, total 138.11 -->
+    <text x="44" y="179" font-weight="600">DSC06724 (24MP)</text>
+    <rect x="175" y="167" width="112.0" height="16" fill="#d97706"/>
+    <rect x="287.0" y="167" width="102.2" height="16" fill="#0284c7"/>
+    <rect x="389.2" y="167" width="29.5" height="16" fill="#0f766e"/>
+    <text x="425" y="179" font-weight="600">138.1 s</text>
+
+    <!-- KEF07129: gen 71.53, scunet 57.30, rest 13.01, total 141.84 -->
+    <text x="44" y="206" font-weight="600">KEF07129 (24MP)</text>
+    <rect x="175" y="194" width="126.2" height="16" fill="#d97706"/>
+    <rect x="301.2" y="194" width="101.1" height="16" fill="#0284c7"/>
+    <rect x="402.3" y="194" width="23.0" height="16" fill="#0f766e"/>
+    <text x="431" y="206" font-weight="600">141.8 s</text>
+
+    <!-- A7309525: gen 64.94, scunet 68.79, rest 19.69, total 153.42 -->
+    <text x="44" y="233" font-weight="600">A7309525 (24MP)</text>
+    <rect x="175" y="221" width="114.6" height="16" fill="#d97706"/>
+    <rect x="289.6" y="221" width="121.4" height="16" fill="#0284c7"/>
+    <rect x="411.0" y="221" width="34.8" height="16" fill="#0f766e"/>
+    <text x="452" y="233" font-weight="600">153.4 s</text>
+
+    <!-- A7309392: gen 64.88, scunet 57.82, rest 19.37, total 142.07 -->
+    <text x="44" y="260" font-weight="600">A7309392 (24MP)</text>
+    <rect x="175" y="248" width="114.5" height="16" fill="#d97706"/>
+    <rect x="289.5" y="248" width="102.0" height="16" fill="#0284c7"/>
+    <rect x="391.5" y="248" width="34.2" height="16" fill="#0f766e"/>
+    <text x="432" y="260" font-weight="600">142.1 s</text>
+
+    <!-- A7309377: gen 65.50, scunet 51.47, rest 24.61, total 141.58 -->
+    <text x="44" y="287" font-weight="600">A7309377 (24MP)</text>
+    <rect x="175" y="275" width="115.6" height="16" fill="#d97706"/>
+    <rect x="290.6" y="275" width="90.8" height="16" fill="#0284c7"/>
+    <rect x="381.4" y="275" width="43.4" height="16" fill="#0f766e"/>
+    <text x="431" y="287" font-weight="600">141.6 s</text>
+
+    <!-- IMG08424: gen 65.40, scunet 41.75, rest 11.29, total 118.44 -->
+    <text x="44" y="314" font-weight="600">IMG08424 (12MP)</text>
+    <rect x="175" y="302" width="115.4" height="16" fill="#d97706"/>
+    <rect x="290.4" y="302" width="73.7" height="16" fill="#0284c7"/>
+    <rect x="364.1" y="302" width="19.9" height="16" fill="#0f766e"/>
+    <text x="390" y="314" font-weight="600">118.4 s</text>
+  </g>
+
+  <!-- RIGHT PANEL: Kernel Optimization Speedups -->
+  <rect x="568" y="76" width="504" height="250" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="584" y="100" font-size="13" font-weight="700" fill="#0f172a">B. Verified Pipeline Kernel Optimizations</text>
+
+  <g font-size="10.5" fill="#334155">
+    <!-- SCUNet CoreML Compute: 156.77s vs 62.13s -->
+    <text x="584" y="132" font-weight="600">SCUNet CoreML (33 MP)</text>
+    <rect x="584" y="140" width="290" height="15" rx="2" fill="#94a3b8"/>
+    <text x="880" y="151">156.8 s (All / ANE split)</text>
+    <rect x="584" y="159" width="115" height="15" rx="2" fill="#0284c7"/>
+    <text x="706" y="170" font-weight="700" fill="#0369a1">62.1 s (GPU only → 2.52× faster)</text>
+
+    <!-- FLUX.2 sd-cli VAE tiling -->
+    <text x="584" y="198" font-weight="600">FLUX.2-klein-4B (1024px)</text>
+    <rect x="584" y="206" width="230" height="15" rx="2" fill="#94a3b8"/>
+    <text x="820" y="217">71.0 s (--vae-tiling enabled)</text>
+    <rect x="584" y="225" width="181" height="15" rx="2" fill="#d97706"/>
+    <text x="772" y="236" font-weight="700" fill="#b45309">56.0 s (Direct Metal VAE → -15.0 s)</text>
+
+    <!-- Parallel 3x 65^3 LUT -->
+    <text x="584" y="264" font-weight="600">3× Piecewise 65³ LUT Solve</text>
+    <rect x="584" y="272" width="180" height="15" rx="2" fill="#94a3b8"/>
+    <text x="770" y="283">5.28 s (Sequential channels)</text>
+    <rect x="584" y="291" width="62" height="15" rx="2" fill="#15803d"/>
+    <text x="653" y="302" font-weight="700" fill="#15803d">1.83 s (3-thread solve → 2.89× faster)</text>
+  </g>
+
+  <!-- BOTTOM PANEL: Ablation & Highlight Clipping Comparison -->
+  <rect x="28" y="342" width="520" height="178" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="44" y="366" font-size="13" font-weight="700" fill="#0f172a">C. Dual FG/BG 65³ LUT vs. Single Global LUT (Ablation A, Median ΔE₇₆ ↓)</text>
+  <g font-size="10.5" fill="#334155">
+    <!-- A7309392: scale 16px/unit -> 8.80=140.8px, 6.99=111.8px -->
+    <text x="44" y="398" font-weight="600">A7309392 (FG/BG split)</text>
+    <rect x="192" y="387" width="140.8" height="14" rx="2" fill="#94a3b8"/>
+    <text x="339" y="398">Single LUT: 8.80 (FG 7.31)</text>
+    <rect x="192" y="405" width="111.8" height="14" rx="2" fill="#15803d"/>
+    <text x="310" y="416" font-weight="700" fill="#15803d">Dual LUT: 6.99 (FG 5.06, -30.8% FG)</text>
+
+    <!-- A7309525: scale 16px/unit -> 5.43=86.9px, 3.19=51.0px -->
+    <text x="44" y="454" font-weight="600">A7309525 (Couple + Sky)</text>
+    <rect x="192" y="443" width="86.9" height="14" rx="2" fill="#94a3b8"/>
+    <text x="285" y="454">Single LUT: 5.43 (FG 6.70)</text>
+    <rect x="192" y="461" width="51.0" height="14" rx="2" fill="#15803d"/>
+    <text x="249" y="472" font-weight="700" fill="#15803d">Dual LUT: 3.19 (FG 1.93, -71.2% FG)</text>
+    <text x="44" y="502" font-size="10.5" fill="#475569">7-image mean total runtime: 134.6 s (65.9 s neural ref gen + 68.6 s CoreML/LUT/export).</text>
+  </g>
+
+  <rect x="568" y="342" width="504" height="178" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="584" y="366" font-size="13" font-weight="700" fill="#0f172a">D. Highlight Protection (&gt;98% Luminance Clipping % ↓)</text>
+  <g font-size="11" fill="#334155">
+    <!-- Scale 1% = 22px, cap at 11.2% -> ~246px -->
+    <text x="584" y="398" font-weight="600">A7309377 (Direct Sun)</text>
+    <rect x="735" y="387" width="244.9" height="13" rx="2" fill="#dc2626" opacity="0.78"/>
+    <text x="985" y="398">11.13% Naive</text>
+    <rect x="735" y="403" width="2.5" height="13" rx="1" fill="#15803d"/>
+    <text x="744" y="414" font-weight="700" fill="#15803d">0.021% Ours (530× less)</text>
+
+    <text x="584" y="446" font-weight="600">A7309525 (White Dress)</text>
+    <rect x="735" y="435" width="157.4" height="13" rx="2" fill="#dc2626" opacity="0.78"/>
+    <text x="898" y="446">7.15% Naive</text>
+    <rect x="735" y="451" width="2.0" height="13" rx="1" fill="#15803d"/>
+    <text x="744" y="462" font-weight="700" fill="#15803d">0.004% Ours (1,788× less)</text>
+
+    <text x="584" y="494" font-weight="600">A7309392 (Sunlit Lawn)</text>
+    <rect x="735" y="483" width="119.2" height="13" rx="2" fill="#f59e0b" opacity="0.85"/>
+    <text x="860" y="494">5.42% Raw Gen Ref</text>
+    <rect x="735" y="499" width="2.5" height="13" rx="1" fill="#15803d"/>
+    <text x="744" y="510" font-weight="700" fill="#15803d">0.082% Ours (66× less)</text>
+  </g>
+</svg>
