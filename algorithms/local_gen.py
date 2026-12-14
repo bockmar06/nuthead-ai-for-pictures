@@ -18,7 +18,7 @@ from reference_grade import develop_raw, prepare_basis_preview, prepare_basis_pr
 BASE_QUALITY_PROMPT = (
     "Natural, gentle photo editing of this exact photograph as captured by a professional camera, "
     "with neutral, even contrast and gentle, restrained, realistic colors. "
-    "Keep the original ambient exposure faithful to the input. "
+    "Preserve the original mood, lighting spirit, and ambient exposure faithful to the input. "
     "Expose faces naturally at around 70% luminance with even, lifelike skin tones. "
     "Preserve fine detail in both highlights and shadows with clean white balance. "
     "Keep the exact people, expressions, clothing, background, and composition unchanged."
@@ -26,9 +26,9 @@ BASE_QUALITY_PROMPT = (
 DARK_SCENE_QUALITY_PROMPT = (
     "Natural, gentle photo editing of this exact photograph as captured by a professional camera, "
     "with neutral, even contrast and gentle, restrained, realistic colors. "
-    "Expose the main subjects, instruments, and lit faces naturally with clean, lifelike tones, "
-    "while keeping naturally dark backgrounds, night ambience, and dark stage areas authentically dark — "
-    "do not brighten black curtains, night skies, or dark shadows into washed-out gray. "
+    "Preserve the original mood, lighting spirit, and low-light ambience faithful to the input: "
+    "expose main subjects and lit faces naturally around 70% luminance with even, lifelike skin tones, "
+    "while keeping elements that are meant to be dark authentically dark instead of lifting dark backgrounds or shadows into washed-out gray. "
     "Preserve fine detail in both highlights and shadows with clean white balance. "
     "Keep the exact people, expressions, clothing, background, and composition unchanged."
 )

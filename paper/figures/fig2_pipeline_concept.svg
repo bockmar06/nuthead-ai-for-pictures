@@ -1,123 +1,130 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" width="1160" height="540" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="540" viewBox="0 0 1280 540" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
   <defs>
-    <marker id="arr-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#334155"/>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#334155"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#b45309"/>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#b45309"/>
     </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e"/>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0f766e"/>
     </marker>
-    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#15803d"/>
-    </marker>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#f8fafc"/>
-    </linearGradient>
   </defs>
 
-  <rect width="1160" height="540" rx="12" fill="url(#bg)" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect width="1280" height="540" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="32" y="34" font-size="18.5" font-weight="700" fill="#0f172a">End-to-End Pipeline Order: Culling &amp; Preconditioning &#8594; Non-Exported 1024 px AI Oracle &#8594; Full-Res RAW Transfer</text>
+  <text x="32" y="54" font-size="12" fill="#475569">Every output pixel originates strictly from your 16-bit camera sensor. Synthetic AI pixels act purely as a statistical color &amp; light target.</text>
 
-  <!-- Header -->
-  <text x="28" y="34" font-size="17" font-weight="700" fill="#0f172a">End-to-End Concept: Aesthetic AI Guide vs. Full-Resolution Sensor Pipeline</text>
-  <text x="28" y="54" font-size="12" fill="#475569">The generative model proposes exposure and colors on a small preview only. Every output pixel comes strictly from your original 16-bit camera RAW.</text>
+  <!-- TOP ENTRY BAND: STEPS 1-3 -->
+  <rect x="28" y="70" width="1224" height="106" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="44" y="88" font-size="10.5" font-weight="700" letter-spacing="0.06em" fill="#334155">STAGE A &#8212; INGEST, FILTERING &amp; SHARED PREPARATION</text>
 
-  <!-- UPPER BAND: Core Full-Resolution Transfer Engine (the primary hero path) -->
-  <rect x="24" y="72" width="1112" height="196" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="40" y="94" font-size="12" font-weight="700" letter-spacing="0.04em" fill="#0f766e">CORE ENGINE — FULL-RESOLUTION SENSOR PIXELS (12–61 MP, ZERO GENERATED PIXELS)</text>
+  <rect x="44" y="98" width="240" height="66" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <rect x="44" y="98" width="240" height="22" rx="8" fill="#1e293b"/>
+  <rect x="44" y="112" width="240" height="8" fill="#1e293b"/>
+  <text x="164" y="113" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">1. 16-Bit Camera RAW</text>
+  <text x="54" y="135" font-size="10.2" fill="#334155">&#8226; Full linear sensor data (12&#8211;61 MP)</text>
+  <text x="54" y="151" font-size="10.2" fill="#334155">&#8226; Original EXIF &amp; natural grain intact</text>
 
-  <!-- Step U1: Orig RAW -->
-  <rect x="40" y="110" width="212" height="140" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
-  <rect x="40" y="110" width="212" height="26" rx="8" fill="#334155"/>
-  <text x="146" y="127" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">1. 16-Bit Camera RAW</text>
-  <text x="52" y="155" font-size="11" font-weight="600" fill="#0f172a">Ingest, Cull &amp; Straighten</text>
-  <text x="52" y="174" font-size="10.2" fill="#475569">• Linear 16-bit sensor data</text>
-  <text x="52" y="191" font-size="10.2" fill="#475569">• Drops blurry / closed-eye bursts</text>
-  <text x="52" y="208" font-size="10.2" fill="#475569">• Reads roll/tilt metadata to level</text>
-  <text x="52" y="232" font-size="10" font-weight="600" fill="#0369a1">True optical detail intact</text>
+  <line x1="286" y1="131" x2="314" y2="131" stroke="#334155" stroke-width="2" marker-end="url(#arr-dark)"/>
 
-  <line x1="252" y1="180" x2="282" y2="180" stroke="#334155" stroke-width="2" marker-end="url(#arr-dark)"/>
+  <rect x="318" y="98" width="380" height="66" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <rect x="318" y="98" width="380" height="22" rx="8" fill="#1e293b"/>
+  <rect x="318" y="112" width="380" height="8" fill="#1e293b"/>
+  <text x="508" y="113" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">2. Automated Culling &amp; Roll/Tilt Straightening</text>
+  <text x="328" y="135" font-size="10.2" fill="#334155">&#8226; Multiscale edge-steepness drops motion-blur &amp; out-of-focus shots</text>
+  <text x="328" y="151" font-size="10.2" fill="#334155">&#8226; Look-down-safe blink filter, burst picking &amp; horizon leveling</text>
 
-  <!-- Step U2: Pre-LUT Noise Gate -->
-  <rect x="286" y="110" width="224" height="140" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
-  <rect x="286" y="110" width="224" height="26" rx="8" fill="#0369a1"/>
-  <text x="398" y="127" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">2. Sensor Noise Gate (~0.1 s)</text>
-  <text x="298" y="155" font-size="11" font-weight="600" fill="#0f172a">Denoise Only When Needed</text>
-  <text x="298" y="174" font-size="10.2" fill="#475569">• Measures flat shadow patches</text>
-  <text x="298" y="191" font-size="10.2" fill="#475569">• Low-ISO clean: Skipped (0 blur)</text>
-  <text x="298" y="208" font-size="10.2" fill="#475569">• High-ISO noisy: Pre-LUT denoise</text>
-  <text x="298" y="232" font-size="10" font-weight="600" fill="#0369a1">Cleans before steep curves amplify</text>
+  <line x1="700" y1="131" x2="728" y2="131" stroke="#334155" stroke-width="2" marker-end="url(#arr-dark)"/>
 
-  <line x1="510" y1="180" x2="540" y2="180" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <rect x="732" y="98" width="504" height="66" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
+  <rect x="732" y="98" width="504" height="22" rx="8" fill="#b45309"/>
+  <rect x="732" y="112" width="504" height="8" fill="#b45309"/>
+  <text x="984" y="113" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">3. Shared Preconditioning + Dark / Normal Mode Split</text>
+  <text x="742" y="135" font-size="10.2" fill="#78350f">&#8226; Normalizes exposure, contrast, monochrome WB &amp; midtone hue spread</text>
+  <text x="742" y="151" font-size="10.2" fill="#78350f">&#8226; dark_mood (&gt;55% dark) anchors on subjects &amp; keeps black skies dark</text>
 
-  <!-- Step U3: Split & Curves + Dual 3D LUT -->
-  <rect x="544" y="110" width="310" height="140" rx="8" fill="#ffffff" stroke="#15803d" stroke-width="1.8"/>
-  <rect x="544" y="110" width="310" height="26" rx="8" fill="#15803d"/>
-  <text x="699" y="127" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">3. Spatial Split + Curves + Dual 65³ LUT</text>
-  <text x="556" y="155" font-size="11" font-weight="600" fill="#0f172a">Piecewise Color &amp; Light Transfer</text>
-  <text x="556" y="174" font-size="10.2" fill="#475569">• Foreground vs. Background soft matte (Vision)</text>
-  <text x="556" y="191" font-size="10.2" fill="#475569">• Separate 1D brightness curves (FG ≠ BG)</text>
-  <text x="556" y="208" font-size="10.2" fill="#475569">• Dual 65³ 3D Lab LUTs anchored to shared prior</text>
-  <text x="556" y="232" font-size="10" font-weight="600" fill="#15803d">Stops color bleed &amp; halo artifacts</text>
+  <!-- MIDDLE AMBER ORACLE BAND: STEP 4 -->
+  <line x1="984" y1="166" x2="984" y2="196" stroke="#b45309" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text x="996" y="186" font-size="10" font-weight="700" fill="#b45309">1024 px Preconditioned Hint</text>
 
-  <line x1="854" y1="180" x2="884" y2="180" stroke="#15803d" stroke-width="2" marker-end="url(#arr-green)"/>
+  <rect x="28" y="198" width="1224" height="104" rx="10" fill="#fffdf7" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="44" y="216" font-size="10.5" font-weight="700" letter-spacing="0.06em" fill="#b45309">STAGE B &#8212; SEMANTIC AI COLOR ORACLE (1024 px GUIDANCE ONLY &#8212; ZERO AI PIXELS EXPORTED)</text>
 
-  <!-- Step U4: Perceptual Polish & Output -->
-  <rect x="888" y="110" width="232" height="140" rx="8" fill="#ffffff" stroke="#4338ca" stroke-width="1.6"/>
-  <rect x="888" y="110" width="232" height="26" rx="8" fill="#3730a3"/>
-  <text x="1004" y="127" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">4. Final Polish &amp; Full-Res Export</text>
-  <text x="900" y="155" font-size="11" font-weight="600" fill="#0f172a">Perceptual Safety Guards</text>
-  <text x="900" y="174" font-size="10.2" fill="#475569">• Continuous multi-factor skin gate</text>
-  <text x="900" y="191" font-size="10.2" fill="#475569">• Pure-L* highlight shoulder (&gt;89 L*)</text>
-  <text x="900" y="208" font-size="10.2" fill="#475569">• Fine grain only on denoised high-ISO</text>
-  <text x="900" y="232" font-size="10" font-weight="600" fill="#3730a3">→ Final JPEG / 16-bit TIFF</text>
+  <rect x="44" y="226" width="764" height="64" rx="8" fill="#ffffff" stroke="#f59e0b" stroke-width="1.3"/>
+  <rect x="44" y="226" width="764" height="22" rx="8" fill="#d97706"/>
+  <rect x="44" y="240" width="764" height="8" fill="#d97706"/>
+  <text x="426" y="241" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">4. Local 1024 px AI Color Oracle (Scene-Adaptive System Prompts + Structured RAW Hint)</text>
+  <text x="56" y="262" font-size="10.2" fill="#451a03">&#8226; Preconditioned hint preserves real scene layout so AI never generates generic "AI-look" imagery.</text>
+  <text x="56" y="278" font-size="10.2" fill="#451a03">&#8226; 1024 px resolves facial features cleanly &#8594; calmer neutral contrast, balanced exposure &amp; accurate skin targets.</text>
 
-  <!-- LOWER BAND: Supporting Preparation & Non-Exported AI Color Oracle -->
-  <rect x="24" y="286" width="1112" height="186" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
-  <text x="40" y="308" font-size="12" font-weight="700" letter-spacing="0.04em" fill="#b45309">SUPPORTING PREPARATION — NON-EXPORTED 1024 px AI COLOR GUIDE</text>
+  <rect x="826" y="226" width="410" height="64" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="840" y="245" font-size="10.8" font-weight="700" fill="#92400e">Normal vs. Dark-Scene Prompt Routing</text>
+  <text x="840" y="262" font-size="10.1" fill="#78350f">&#8226; Normal: natural camera neutrality, faces near ~70% L*, intact whites.</text>
+  <text x="840" y="278" font-size="10.1" fill="#78350f">&#8226; Dark Mood: exposes lit subjects cleanly without lifting dark shadows into gray.</text>
 
-  <!-- Downward fork from Box U1 to Supporting Prep -->
-  <path d="M 146 250 L 146 324" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <!-- CONNECTOR FROM AI ORACLE TO STAGE C + CLEAN LEFT-GUTTER RAW BYPASS -->
+  <path d="M 44 131 L 14 131 L 14 427 L 41 427" fill="none" stroke="#0f766e" stroke-width="2.2" stroke-dasharray="5,3" marker-end="url(#arr-teal)"/>
+  <rect x="6" y="232" width="16" height="58" rx="3" fill="#f0fdfa" stroke="#0d9488" stroke-width="0.9"/>
+  <text x="17" y="261" transform="rotate(-90 17 261)" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f766e">16-Bit RAW</text>
 
-  <!-- Box L1: Linear Preconditioning -->
-  <rect x="40" y="328" width="330" height="128" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
-  <rect x="40" y="328" width="330" height="25" rx="8" fill="#b45309"/>
-  <text x="205" y="345" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">A. Simple RAW Preconditioning (Color Spread)</text>
-  <text x="52" y="372" font-size="10.8" font-weight="600" fill="#0f172a">Gives Both AI &amp; LUT Clean Separation</text>
-  <text x="52" y="390" font-size="10.2" fill="#475569">• Exposure + monochrome cast white balance</text>
-  <text x="52" y="406" font-size="10.2" fill="#475569">• Midtone color-wheel spread (separates skin/cloth)</text>
-  <text x="52" y="422" font-size="10.2" fill="#475569">• Dark-mood mode (&gt;55% dark): anchors to subjects,</text>
-  <text x="52" y="437" font-size="10.2" fill="#475569">  prevents lifting black night skies into gray</text>
+  <line x1="640" y1="292" x2="640" y2="334" stroke="#b45309" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text x="652" y="321" font-size="10" font-weight="700" fill="#b45309">Color, Contrast &amp; Skin Target Only (Discarded After Measurement)</text>
 
-  <line x1="370" y1="392" x2="412" y2="392" stroke="#b45309" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <!-- BOTTOM TEAL ENGINE BAND: STEPS 5-8 -->
+  <rect x="28" y="338" width="1224" height="162" rx="10" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8"/>
+  <text x="44" y="357" font-size="10.5" font-weight="700" letter-spacing="0.06em" fill="#0f766e">STAGE C &#8212; CORE FULL-RESOLUTION TRANSFER ENGINE (12&#8211;61 MP SENSOR PIXELS)</text>
 
-  <!-- Box L2: 1024px Generative Reference -->
-  <rect x="416" y="328" width="334" height="128" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
-  <rect x="416" y="328" width="334" height="25" rx="8" fill="#b45309"/>
-  <text x="583" y="345" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">B. Local 1024 px AI Color Oracle</text>
-  <text x="428" y="372" font-size="10.8" font-weight="600" fill="#0f172a">Proposes Desired Exposure &amp; Palette Only</text>
-  <text x="428" y="390" font-size="10.2" fill="#475569">• Auto-selects normal vs. dark-mood quality prompt</text>
-  <text x="428" y="406" font-size="10.2" fill="#475569">• Faces targeted naturally around ~70% lightness</text>
-  <text x="428" y="422" font-size="10.2" fill="#475569">• Softens extreme contrasts, neutral camera look</text>
-  <text x="428" y="438" font-size="10.2" font-weight="700" fill="#92400e">• AI pixels are NEVER written to final output</text>
+  <!-- Step 5 -->
+  <rect x="44" y="368" width="254" height="118" rx="8" fill="#ffffff" stroke="#14b8a6" stroke-width="1.3"/>
+  <rect x="44" y="368" width="254" height="24" rx="8" fill="#0f766e"/>
+  <rect x="44" y="382" width="254" height="10" fill="#0f766e"/>
+  <text x="171" y="384" text-anchor="middle" font-size="11.2" font-weight="700" fill="#ffffff">5. Conditional Pre-LUT Denoise</text>
+  <text x="54" y="408" font-size="10.0" fill="#1e293b">&#8226; ~0.1 s flat-patch Immerkaer gate</text>
+  <text x="54" y="424" font-size="10.0" fill="#1e293b">&#8226; Low-ISO clean: skipped_clean (0 blur)</text>
+  <text x="54" y="440" font-size="10.0" fill="#1e293b">&#8226; High-ISO: denoised BEFORE LUTs</text>
+  <text x="54" y="456" font-size="10.0" fill="#1e293b">&#8226; Saves pure RAW luma-diff residual</text>
+  <text x="54" y="476" font-size="9.8" font-weight="700" fill="#0f766e">Zero chroma noise pushed into LUTs</text>
 
-  <!-- Arrow from L2 upward into Core Transfer U3 -->
-  <path d="M 699 328 L 699 255" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arr-amber)"/>
-  <text x="710" y="314" font-size="10.2" font-weight="700" fill="#92400e">↑ Color &amp; Tone Target Only</text>
+  <line x1="300" y1="427" x2="322" y2="427" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
 
-  <!-- Box L3: Why It Works Summary Card -->
-  <rect x="786" y="328" width="334" height="128" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.3"/>
-  <text x="802" y="352" font-size="11.5" font-weight="700" fill="#78350f">Why Split Guide vs. Sensor?</text>
-  <text x="802" y="373" font-size="10.3" fill="#451a03">1. AI edits understand difficult scenes (backlit faces,</text>
-  <text x="802" y="389" font-size="10.3" fill="#451a03">   colored stage light) that rigid rules fail on.</text>
-  <text x="802" y="409" font-size="10.3" fill="#451a03">2. Keeping pixels on the 16-bit sensor avoids AI</text>
-  <text x="802" y="425" font-size="10.3" fill="#451a03">   resolution loss, face drift, and blown whites.</text>
-  <text x="802" y="443" font-size="10.3" fill="#451a03">3. Swappable oracle — works identically for stills &amp; Log.</text>
+  <!-- Step 6 -->
+  <rect x="326" y="368" width="276" height="118" rx="8" fill="#ffffff" stroke="#14b8a6" stroke-width="1.3"/>
+  <rect x="326" y="368" width="276" height="24" rx="8" fill="#0f766e"/>
+  <rect x="326" y="382" width="276" height="10" fill="#0f766e"/>
+  <text x="464" y="384" text-anchor="middle" font-size="11.2" font-weight="700" fill="#ffffff">6. Global Fit + Gentle FG/BG Split</text>
+  <text x="336" y="408" font-size="10.0" fill="#1e293b">&#8226; Precond + linear EV exposure align</text>
+  <text x="336" y="424" font-size="10.0" fill="#1e293b">&#8226; Vision + Fast Guided Filter soft matte</text>
+  <text x="336" y="440" font-size="10.0" fill="#1e293b">&#8226; Separate smooth FG &amp; BG 1D curves</text>
+  <text x="336" y="456" font-size="10.0" fill="#1e293b">&#8226; Backlit faces lift, skies stay intact</text>
+  <text x="336" y="476" font-size="9.8" font-weight="700" fill="#0f766e">Protects sky, windows &amp; night toes</text>
 
-  <!-- Bottom note -->
-  <text x="28" y="502" font-size="11.5" font-weight="700" fill="#0f172a">Pipeline Guarantee:</text>
-  <text x="148" y="502" font-size="11.5" fill="#334155">0% synthesized geometry · 100% original lens sharpness &amp; EXIF continuity · Automatic dark-scene &amp; noise adaptation</text>
-  <text x="28" y="522" font-size="10.5" fill="#64748b">Figure 2. Two-track architecture separating aesthetic guidance (amber, 1024 px non-exported) from full-resolution sensor rendering (teal/green, 12–61 MP).</text>
+  <line x1="604" y1="427" x2="626" y2="427" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- Step 7 -->
+  <rect x="630" y="368" width="286" height="118" rx="8" fill="#ffffff" stroke="#14b8a6" stroke-width="1.3"/>
+  <rect x="630" y="368" width="286" height="24" rx="8" fill="#0f766e"/>
+  <rect x="630" y="382" width="286" height="10" fill="#0f766e"/>
+  <text x="773" y="384" text-anchor="middle" font-size="11.2" font-weight="700" fill="#ffffff">7. Linked Dual 65&#179; Lab 3D LUTs</text>
+  <text x="640" y="408" font-size="10.0" fill="#1e293b">&#8226; Fits FG, BG &amp; Shared Scene 3D LUTs</text>
+  <text x="640" y="424" font-size="10.0" fill="#1e293b">&#8226; Anchored to Shared OT prior (minimal</text>
+  <text x="640" y="438" font-size="10.0" fill="#1e293b">  FG vs. BG drift &#8594; zero seam halos)</text>
+  <text x="640" y="456" font-size="10.0" fill="#1e293b">&#8226; 5&#215; inner-skin weight protects faces</text>
+  <text x="640" y="476" font-size="9.8" font-weight="700" fill="#0f766e">Unwinds heavy neon/party casts cleanly</text>
+
+  <line x1="918" y1="427" x2="940" y2="427" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- Step 8 -->
+  <rect x="944" y="368" width="292" height="118" rx="8" fill="#ffffff" stroke="#14b8a6" stroke-width="1.3"/>
+  <rect x="944" y="368" width="292" height="24" rx="8" fill="#0f766e"/>
+  <rect x="944" y="382" width="292" height="10" fill="#0f766e"/>
+  <text x="1090" y="384" text-anchor="middle" font-size="11.2" font-weight="700" fill="#ffffff">8. Guards, Real RAW Grain &amp; Export</text>
+  <text x="954" y="408" font-size="10.0" fill="#1e293b">&#8226; Compares edit vs. RAW: continuous</text>
+  <text x="954" y="422" font-size="10.0" fill="#1e293b">  worst-case skin safety check (0..0.95)</text>
+  <text x="954" y="440" font-size="10.0" fill="#1e293b">&#8226; Pure-L* highlight shoulder (L* &gt; 89)</text>
+  <text x="954" y="456" font-size="10.0" fill="#1e293b">&#8226; Subtle real RAW luma grain on high-ISO</text>
+  <text x="954" y="476" font-size="9.8" font-weight="700" fill="#0f766e">&#8594; Full-Res JPEG / 16-Bit TIFF</text>
+
+  <!-- FOOTER -->
+  <text x="32" y="523" font-size="11" font-weight="600" fill="#334155">Architecture Invariant: 0% generated pixels in output &#183; 100% genuine original RAW grain &amp; optics &#183; 1:1 transferable to Video Matting + Dual .cube LUTs</text>
 </svg>

@@ -2,74 +2,85 @@
 
 **Full-Resolution RAW Culling & Piecewise Neural-Reference Color Transfer**
 
-*Authored by **Mario Bock**, Independent Researcher* · [Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf) · [Full Nuthead AI Video + Photo Suite](https://bewegtbild-bock.de/nuthead-ai)
+*Authored by **Mario Bock**, Independent Researcher* · [Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf) · [Full Nuthead AI Video + Photo Suite](https://bewegtbild-bock.de/nuthead-ai) · **Apache-2.0 + Prominent UI Credit (`with algorithm by Mario Bock`)**
 
 ![Nuthead AI for Pictures — Original RAW, AI Color Guide, and Graded Full-Res RAW](paper/figures/fig1_hero_overview.jpg)
 
 ---
 
-## The Core Idea in 30 Seconds
+## The Core Idea: Semantic Color Oracle + Untouched 16-Bit Sensor Pixels
 
-Image-editing AI models have become remarkably good at judging difficult lighting—fixing backlit silhouettes, recovering shadow balance, and unwinding harsh color casts. **Yet directly saving an AI-edited image ruins photography:** output resolution shrinks to $\sim 1024\text{ px}$, fine textures turn plastic, faces drift subtly, and bright whites clip.
+Automated full-resolution RAW editing breaks whenever pure generative AI or pure global LUTs work alone:
+- **Direct AI editing** judges difficult light remarkably well (lifting backlit couples, balancing night/stage light, unwinding heavy neon casts), yet caps export resolution near `1024 px`, alters micro-geometry, and clips bright whites.
+- **Global LUTs** preserve megapixel sharpness completely, yet cannot brighten shaded faces behind sunlit clouds or separate colors when monochromatic lighting clusters every pixel into one tight corner of the color wheel.
 
-**Nuthead AI for Pictures never exports a single AI-generated pixel.**
+**Nuthead AI for Pictures enforces one strict invariant: zero AI-generated pixels ever leave the measurement stage.** Instead, a bounded `1024 px` generative image acts purely as an aesthetic color and exposure guide, while 100% of spatial detail stays anchored on your original 16-bit camera RAW:
 
-Instead, it lets the generative model act strictly as a temporary **aesthetic color & lighting guide** at `1024 px`, then mathematically transfers *only its light, contrast, and color relationships* onto your original full-resolution (12–61 MP) 16-bit camera RAW:
+![End-to-End Pipeline Order](paper/figures/fig2_pipeline_concept.svg)
 
-![End-to-End Two-Track Architecture](paper/figures/fig2_pipeline_concept.svg)
+### More Challenging Lighting Scenarios (`Original RAW` → `AI Guide` → `Graded Full-Res RAW`)
+
+![Additional Lighting Examples Including Magenta Stage Light Recovery](paper/figures/fig3_more_lighting_examples.jpg)
 
 ---
 
-## How Colors & Brightness Move From AI Guide to Full-Res RAW
+## Step-by-Step How It Works
 
-Rather than pushing an entire photograph through one rigid filter, the transfer splits the problem into simple, interpretable steps:
+### 1. Why RAW Must Be Prepared Before the AI Sees It (`fig4`)
+If you pass an underexposed, strongly cast-tinted RAW straight into a generative model—or generate from scratch—you either get washed-out shadows or a generic synthetic "AI look." Instead:
+- **Culling & Horizon Alignment:** Drops blurry/motion-blurred frames (via noise-cleaned multiscale edge steepness), closes-eye blinks, and burst duplicates automatically (checkboxes only, zero manual threshold sliders), then levels roll/tilt from camera metadata.
+- **Shared Linear Preconditioning:** Unwinds heavy monochromatic casts (like the pink stage wash in Row 1 below), spreads midtone hues around the color wheel, and automatically detects dark scenes (`dark_mood`, when `>55%` of linear luminance falls below `0.015`) so night skies and dark shadows stay deep instead of lifting into flat gray.
+- **Why `1024 px` Resolution Matters:** Lower oracle sizes blur facial features and tempt diffusion/flow models to push heavy global contrast. At `1024 px`, eyes, skin, and fine edges remain crisp—producing calmer, neutral contrast and accurate color targets guided by a structured photographic hint rather than an imagined scene.
 
-1. **Separate Foreground People from Background Light (`fig3`):**
-   Applying one global curve to a backlit photo fails—brightening shaded faces blows out the sky behind them. A Vision + Fast Guided Filter matte separates subject from environment so each gets its own smooth 1D lightness curve. When a scene is genuinely nocturnal or dark-stage (`> 55%` dark luminance), a dedicated `dark_mood` curve anchors the background near black ($L^* \to 0$) instead of lifting night skies into haze.
+![RAW Preparation for the AI Color Guide](paper/figures/fig4_raw_preparation_for_ai.jpg)
 
-![Where Brightness Curves Act: Foreground vs. Background Decomposition](paper/figures/fig3_spatial_split_and_curves.jpg)
+### 2. How Colors & Brightness Transfer Step-by-Step Onto Your RAW (`fig5`)
+Once the `1024 px` AI Color Guide exists, the pipeline returns directly to your **untouched full-resolution 16-bit sensor array** (running fast flat-patch Immerkaer denoising *before* LUT curves only when genuine sensor noise is detected, while saving the authentic monochrome RAW luminance-detail differential):
 
-2. **Spread Clustered Hues & Fit Dual $65^3$ CIE $L^*a^*b^*$ 3D LUTs (`fig4`):**
-   Underexposed or heavily tinted RAWs (e.g., magenta stage lights) cluster tightly into one small corner of the color wheel, starving any 3D LUT of distinct samples. A simple lightweight preconditioning step unwinds heavy monochromatic casts and fans midtones out *symmetrically* for both the AI preview and the full-res sensor anchor. Paired foreground and background $65^3$ 3D LUTs—both regularized toward a Shared Scene prior with a 40-cluster entropic Sinkhorn Optimal Transport map—then transfer color smoothly without matte edge halos or loss of optical lens sharpness.
+![Step-by-Step Transfer From Preconditioned RAW and Matte Split to Final Grade](paper/figures/fig5_ai_to_raw_walkthrough.jpg)
 
-![How Colors Transfer: Gamut Spreading and Dual 65^3 CIE Lab 3D LUTs](paper/figures/fig4_color_transfer_and_3dlut.jpg)
+1. **Global Alignment + Soft Foreground/Background Split:** Vision segmentation refined with a pure-OpenCV 3-channel RGB Fast Guided Filter separates subjects from the environment so each receives its own smooth 1D lightness curve.
+2. **Linked Dual $65^3$ CIE $L^*a^*b^*$ 3D LUTs:** Paired foreground and background 3D lattices—both regularized tightly toward a 40-cluster entropic Sinkhorn Shared Scene prior so foreground and background never diverge wildly or create halos—unwrap severe stage casts (`A7403803`) back into balanced skin tones and crisp whites.
 
-3. **Keep Skin Natural & Protect Highlights (`fig5`):**
-   An unconditional skin desaturation clamp ruins crisp, already well-lit portraits. A continuous multi-factor skin gate scales restraint from near `0.00` on high-contrast daylight/studio portraits (`A7S08235`) up toward `0.65–0.95` only when lighting is flat and pushed too orange, finished by a pure-luminance highlight shoulder ($L^* > 89$).
+### 3. Perceptual Safety Checks & 100% Real Original RAW Grain (`fig6`)
+- **Decoupled Curve & Chromatic Verification:** Top row confirms clean separation between backlit lift, `dark_mood` shadow-toe lock (`L* -> 0`), and `(a*, b*)` color-wheel centering on `A7403803`.
+- **Worst-Case Adaptive Skin Safety Check:** Compares post-LUT facial dynamics against the original RAW. Crisp, contrast-rich studio portraits (`A7S08235`, `calm_w = 0.020`) keep lively full color (`dE = 2.63`), whereas flat, overly orange indoor shots scale smooth restraint (`0.32–0.69`), followed by a pure-$L^*$ `tanh` highlight shoulder (`L* > 89`).
+- **Pre-LUT Noise Gate + Real RAW Differential Grain:** Clean ISO 100–640 captures skip denoising completely (`skipped_clean`, zero texture loss). Heavy high-ISO shots (`ISO 12,800`, `DSC02982`) are denoised pre-LUT so chroma speckles never bend nonlinearly, then blend back a subtle fraction of the **original RAW's own monochrome luminance residual (`orig_y - cln_y`)**—zero synthetic PRNG grain anywhere.
 
-![Adaptive Perceptual Guards: Continuous Skin Gate and Highlight Recovery](paper/figures/fig5_skin_calibration_and_highlights.jpg)
+![Curves, Color Spread, Skin Safety Check, Highlights and Pre-LUT Noise Gate](paper/figures/fig6_curves_skin_and_denoise.jpg)
 
-4. **Supporting Steps (Denoise Only When Needed + Automated Culling):**
-   - **Pre-LUT Sensor Noise Gate (`fig6`):** A fast (~0.1 s) flat-patch Immerkaer noise index skips denoising completely on clean ISO 100–640 RAWs (`skipped_clean`), while denoising pushed high-ISO captures *before* steep tone curves amplify sensor speckles.
-   - **Automated Sharpness, Blink & Burst Culling (`fig7`):** Combines eye-weighted portrait focus (`0.35 * eye + 0.65 * face`) on a unified `<= 3600 px` scale, automatic half-res RAW fallback when camera companion JPEGs are too dark, and look-down-safe multi-cue blink filtering before EXIF-chronological batch grading.
+### 4. Supporting Automated Culling (Summary)
+Before grading runs, automated pre-filtering removes blurry/shaken shots (`edge_steepness` ratio of `grad(0.5)/grad(2.8)` catches small-face motion blur and shallow-DoF bokeh misses), filters closed eyes using geometric Eye Aspect Ratio + look-down-safe blendshapes, and deduplicates bursts via grayscale ORB + RANSAC alignment (immune to RAW-vs-JPEG color shifts) with open-eye preference inside matching series.
 
-| Supporting Denoise Gate (`fig6`) | Culling & Multi-Scene Benchmark (`fig7`) |
+---
+
+## Verified 13-Scene Sony RAW Benchmark (`v1.2.1` Engine)
+
+Across 13 full-resolution Sony ARW scenes (`ILCE-7M4`, `ILCE-7SM3`, `ILCE-7M3`, `ILCE-6500`; `ISO 100–12,800`, 12–33 MP):
+
+| Metric | Measured Result (`v1.2.1` Engine) |
 |---|---|
-| ![Supporting Noise Gate](paper/figures/fig6_pre_lut_denoise_gate.jpg) | ![Automated Culling and Benchmark](paper/figures/fig7_culling_and_benchmark.jpg) |
+| Synthesized geometry / fake grain | **0.0%** (100% native 16-bit pixels + genuine RAW luma residual) |
+| Color fidelity vs. AI oracle ($n = 13$) | **Mean Foreground $\Delta E_{76} = 3.98$** · **Overall $\Delta E_{76} = 4.05$** |
+| Highlight clipping ($L^* > 98\%$) | **0.008%** (**271× less** than naive RAW `2.172%`; **93× less** than AI guide `0.744%`) |
+| Clean-RAW Noise Gate separation | **4 / 13 Clean Skipped (`0.611–0.716`)** vs. **9 / 13 Pre-LUT Denoised (`1.936–9.829`)** |
+| Unified Blur & Burst-Blink Verification | **34 / 34 (100%)** on blur/sharp matrix + live burst blink-sibiling deduplication |
+
+Read the complete intuitive walkthrough (**Part I**) and exact mathematical equations (**Part II**) in the **[Technical Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf)** (also [`paper/whitepaper.md`](paper/whitepaper.md) and [`paper/whitepaper.tex`](paper/whitepaper.tex)).
 
 ---
 
-### Verified 10-Scene Personal Sony RAW Benchmark (`v1.2.0` / `8.2.7` Engine)
+## Next Step & Outlook: 1:1 Transfer to Video Footage (Log & RAW)
 
-Across 10 full-resolution personal Sony ARW scenes (`ILCE-7M4`, `ILCE-7SM3`, `ILCE-7M3`, `ILCE-6500`; `ISO 100–12,800`, 12–33 MP):
+This entire architecture was engineered from day one so that **stills and video share the exact same mathematical core**. Modern automatic segmentation tools already generate clean, temporally stable foreground/background mattes for video, and every downstream component—mode-adaptive preconditioning, noise-gated denoising, linked dual $65^3$ CIE $L^*a^*b^*$ LUTs, continuous skin calibration, and pure-$L^*$ highlight protection—is ready today and transfers **1:1 to video footage** (Sony S-Log3, Apple Log, ARRI LogC3/C4, or CinemaDNG/RAW). Evaluating the semantic AI oracle on just 1–3 keyframes per editorial cut yields standard `.cube` LUTs + smooth curves with zero temporal shimmer.
 
-| Metric | Result (`v1.2.0` Engine) |
-|---|---|
-| Hallucinated geometry | **0.0%** (100% native 16-bit sensor detail) |
-| Color fidelity to AI oracle ($n = 10$) | **Mean Overall $\Delta E_{76} = 3.90$** (**Foreground $\Delta E_{76} = 3.59$**) |
-| Highlight clipping ($L^* > 98\%$) | **0.010%** (**$282\times$ less** than naive RAW `2.824%`; **$90\times$ less** than AI guide `0.902%`) |
-| Clean-RAW Noise Gate separation | **4 / 10 Clean Skipped (`0.611–0.716`)** vs. **6 / 10 Pre-LUT Denoised (`1.936–8.446`)** |
-| Unified Culling Matrix ($n = 22$ test shots) | **22 / 22 (100%)** separation across blurry, blink, sharp portrait & detail frames |
-
-For the complete step-by-step intuitive walkthrough (**Part I**) and exact mathematical formulation (**Part II**, including generalization to **Log Video Color Grading**), see the **[Technical Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf)** (also in [`paper/whitepaper.md`](paper/whitepaper.md) and [`paper/whitepaper.tex`](paper/whitepaper.tex)).
+**The standalone Proof of Concept will follow shortly, with the full production implementation releasing directly inside [Nuthead AI](https://bewegtbild-bock.de/nuthead-ai).**
 
 ---
 
-## Standalone macOS App & CLI
+## Standalone macOS App, CLI & License
 
-Prebuilt signed & Apple-notarized installer available in **[GitHub Releases](https://github.com/bockmar06/nuthead-ai-for-pictures/releases)**:
-- Supports **English & German**, **System Light / Dark Mode**, strict **Offline Mode** switch, chronological EXIF renaming, optional 16-bit TIFF export, and drag-and-drop folders/RAWs.
-- **Model weights downloaded separately on demand:** To keep the open-source installer lightweight and respect upstream weights cleanly, generative weights (**FLUX.2-klein-4B Q4\_0 + Qwen3-4B + FLUX.2-VAE**, Apache-2.0, ~5.1 GB) are not bundled inside the DMG and are downloaded directly inside Step 3 (or pointed to an existing local weights folder).
+Prebuilt signed & Apple-notarized installer available in **[GitHub Releases](https://github.com/bockmar06/nuthead-ai-for-pictures/releases)** (model weights `FLUX.2-klein-4B Q4_0 + Qwen3-4B + FLUX.2-VAE`, Apache-2.0, downloaded cleanly inside Step 3 or pointed locally).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -78,25 +89,11 @@ pip install -r algorithms/requirements.txt
 # Cull + develop RAW folder using local FLUX.2-klein-4B weights
 python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --model-dir ~/Library/Application\ Support/Nuthead\ AI\ for\ Pictures/models/flux2-klein-4b
 
-# Fast culling & chronological archival copy only (no generative weights needed)
+# Fast culling & chronological archival copy only
 python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --cull-only
 ```
 
----
+### License & Mandatory Prominent UI Credit
+Authored by **Mario Bock** under the **Apache License, Version 2.0 + Prominent UI Attribution Notice** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)). Commercial use, modification, and redistribution are explicitly permitted; any graphical or interactive product using these algorithms MUST clearly display directly inside the UI trigger area:
 
-## License & Mandatory Prominent Attribution
-
-All original source code, algorithms, and documentation authored by **Mario Bock** are licensed under the **Mario Bock Permissive Commercial & Prominent UI Attribution License (v1.0)** ([`LICENSE`](LICENSE)).
-
-- **Commercial use, derivative apps, plugins, and services are explicitly permitted.**
-- Any derivative product with a graphical or interactive UI **MUST display a clear, legible, unobscured notice directly inside the Initiation Interface** where users enable, configure, or start the algorithm:
-
-  > `Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)`
-
-See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`licenses/`](licenses/) for upstream library licenses.
-
----
-
-## Looking for Video, Multicam Sync & Final Cut Pro Automation?
-
-Explore the full **[Nuthead AI](https://bewegtbild-bock.de/nuthead-ai)** desktop suite for automated Final Cut Pro / DaVinci Resolve / Premiere workflows, local Parakeet transcription, talking-head A-Roll tightening, multicam B-Roll syncing, hardware video shrinking, and integrated photo processing.
+> `with algorithm by Mario Bock`

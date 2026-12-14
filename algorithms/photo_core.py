@@ -43,6 +43,40 @@ def focus(rgb):
     return float(detail / (contrast + 0.05))
 
 
+def edge_steepness(rgb, is_face=True):
+    """Scale- and contrast-invariant noise-cleaned edge steepness ratio (grad(0.5)/grad(2.8))."""
+    if min(rgb.shape[:2]) < 16:
+        return 0.0
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    hp = gray - cv2.GaussianBlur(gray, (0, 0), 0.7)
+    sigma_n = float(np.median(np.abs(hp - np.median(hp))) * 1.4826)
+    g_u8 = np.clip(gray * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    h_nlm = max(2.0, min(14.0, sigma_n * 255.0 * 1.15))
+    clean = cv2.fastNlMeansDenoising(
+        g_u8, None, h=h_nlm, templateWindowSize=5, searchWindowSize=11
+    ).astype(np.float32) / 255.0
+
+    def _gmag(img, sig):
+        b = cv2.GaussianBlur(img, (0, 0), sig) if sig > 0 else img
+        dx = cv2.Sobel(b, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+        dy = cv2.Sobel(b, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+        return np.sqrt(dx * dx + dy * dy)
+
+    g0 = _gmag(clean, 0.5)
+    g2 = _gmag(clean, 2.8)
+    if is_face:
+        thr = max(0.008, float(np.percentile(g2, 95)))
+        m = g2 >= thr
+        if int(m.sum()) < 8:
+            return 0.0
+    else:
+        thr0 = max(0.015, float(np.percentile(g0, 98.5)))
+        m = (g0 >= thr0) & (g2 >= 0.006)
+        if int(m.sum()) < 25:
+            return 0.0
+    return float(np.median(g0[m] / (g2[m] + 1e-4)))
+
+
 def fingerprint(rgb):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     dct = cv2.dct(cv2.resize(gray, (32, 32)).astype(np.float32))[:8, :8].ravel()[1:]
@@ -75,7 +109,7 @@ def similar(a, b, seconds=15):
     dist = np.abs(np.array(a["fingerprint"]["hist"]) - np.array(b["fingerprint"]["hist"])).sum() / 2.0
     if h <= 10 and dist < 0.15 and a.get("main_faces", 0) == b.get("main_faces", 0):
         return True
-    if h > 26 or dist > 0.25:
+    if h > 28:
         return False
     fa, fb = a["fingerprint"], b["fingerprint"]
     if not fa.get("descriptors") or not fb.get("descriptors"):
@@ -100,7 +134,15 @@ def similar(a, b, seconds=15):
     return 0.87 < scale < 1.15 and rotation < 7.0 and np.linalg.norm(matrix[:, 2]) < 0.18 and coverage > 0.15
 
 
-def group_and_select(records, group_bursts=True, min_focus=0.0, drop_blinks=True, lang="de"):
+def group_and_select(
+    records,
+    group_bursts=True,
+    min_focus=0.0,
+    drop_blinks=True,
+    lang="de",
+    min_steepness_face=0.0,
+    min_steepness_scene=0.0,
+):
     """Groups similar burst shots and applies sharpness/blink culling rules."""
     en = str(lang or "de").lower().startswith("en")
     msg_blurry = "Dropped (blurry)" if en else "Aussortiert (unscharf)"
@@ -110,10 +152,18 @@ def group_and_select(records, group_bursts=True, min_focus=0.0, drop_blinks=True
     msg_alt = "Burst alternative" if en else "Alternative derselben Serie"
 
     def _is_blurry(r):
-        if min_focus <= 0.0:
+        if min_focus <= 0.0 and min_steepness_face <= 0.0 and min_steepness_scene <= 0.0:
             return False
-        eff_min = min_focus if (r.get("main_faces") or 0) > 0 else (min_focus * 0.45)
-        return (r.get("focus") or 0.0) < eff_min
+        has_faces = (r.get("main_faces") or 0) > 0
+        eff_min = min_focus if has_faces else (min_focus * 0.85)
+        if min_focus > 0.0 and (r.get("focus") or 0.0) < eff_min:
+            return True
+        stp = r.get("edge_steepness")
+        if stp is not None:
+            eff_stp = min_steepness_face if has_faces else min_steepness_scene
+            if eff_stp > 0.0 and float(stp) < eff_stp:
+                return True
+        return False
 
     def _is_blink(r):
         if not drop_blinks or (r.get("main_faces") or 0) <= 0:
@@ -165,7 +215,11 @@ def group_and_select(records, group_bursts=True, min_focus=0.0, drop_blinks=True
     for i, g in enumerate(groups):
         ordered = sorted(g, key=lambda r: (r["score"], r["id"]), reverse=True)
         viable = [r for r in ordered if not _is_blurry(r) and not _is_blink(r)]
-        best = viable[0] if viable else None
+        if len(viable) >= 2 and any(float(r.get("blink") or 0.0) <= 0.35 for r in viable):
+            open_eye = [r for r in viable if float(r.get("blink") or 0.0) <= 0.42]
+            best = open_eye[0] if open_eye else viable[0]
+        else:
+            best = viable[0] if viable else None
         for r in g:
             r["group"] = i + 1
             r["group_size"] = len(g)

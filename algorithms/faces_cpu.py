@@ -7,7 +7,7 @@ import zipfile
 import cv2
 import numpy as np
 from lite_cpu import LiteCPU
-from photo_core import focus, choose_edit, tone
+from photo_core import focus, edge_steepness, choose_edit, tone
 
 _EXTRACT_LOCK = threading.Lock()
 
@@ -115,12 +115,14 @@ class FacesCPU:
             outputs = self.landmarks.run([aligned[None].astype(np.float32) / 255.0])
             confidence = float(outputs[1].ravel()[0])
             confidence = float(1.0 / (1.0 + np.exp(-np.clip(confidence, -60.0, 60.0))))
+            face_crop = region[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]
             f = dict(
                 box=[x0 / W, y0 / H, x1 / W, y1 / H],
                 area=bw * bh / (w * h),
                 confidence=float(det[-1]),
                 landmark_confidence=confidence,
-                focus=focus(region[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]),
+                focus=focus(face_crop),
+                edge_steepness=edge_steepness(face_crop, is_face=True),
                 eye_focus=None,
                 blink=None,
                 blink_min=None,

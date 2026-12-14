@@ -137,24 +137,7 @@
           </div>
 
           <div id="photo-cull-details" class="cull-details mt-12">
-            <div class="form-grid-2">
-              <div>
-                <label class="field-label" for="photo-cull-sensitivity" data-i18n="photoCullSensitivity">Strictness</label>
-                <select id="photo-cull-sensitivity" class="text-input">
-                  <option value="soft" data-i18n="photoSensSoft">Soft (keeps more)</option>
-                  <option value="balanced" selected data-i18n="photoSensBalanced">Balanced</option>
-                  <option value="strict" data-i18n="photoSensStrict">Strict (top sharpness only)</option>
-                </select>
-              </div>
-              <div>
-                <div class="range-head">
-                  <label class="field-label" for="photo-min-focus" data-i18n="photoMinFocus">Minimum focus</label>
-                  <span id="photo-min-focus-val" class="mono-val">Auto</span>
-                </div>
-                <input id="photo-min-focus" type="range" min="0" max="0.06" step="0.002" value="0" class="range-input" />
-              </div>
-            </div>
-            <div class="check-row-wrap mt-12">
+            <div class="check-row-wrap">
               <label class="check-pill"><input id="photo-drop-blurry" type="checkbox" checked /> <span data-i18n="photoDropBlurry">Discard blurry / shaken photos</span></label>
               <label class="check-pill"><input id="photo-drop-blinks" type="checkbox" checked /> <span data-i18n="photoDropBlinks">Discard photos with closed eyes</span></label>
               <label class="check-pill"><input id="photo-group-bursts" type="checkbox" checked /> <span data-i18n="photoGroupBursts">Group bursts (keep best shot only)</span></label>

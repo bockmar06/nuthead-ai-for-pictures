@@ -35,7 +35,7 @@ from raw_compat import (
     probe_file,
     decode_image_16bit,
 )
-from photo_core import choose_edit, fingerprint, focus, group_and_select, tone
+from photo_core import choose_edit, edge_steepness, fingerprint, focus, group_and_select, tone
 from local_gen import DEFAULT_EDIT_PROMPT, fast_local_grade, find_sd_cli, generate_flux2_reference, resolve_flux2_files
 from reference_grade import prepare_basis_preview, render_with_reference
 
@@ -214,6 +214,12 @@ def analyze_for_culling(
             ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
             default=focus(small),
         )
+        if dom:
+            score_steepness = min((float(f.get("edge_steepness") or 0.0) for f in dom), default=0.0)
+        else:
+            f1600 = min(1.0, 1600.0 / max(h, w, 1))
+            small1600 = cv2.resize(rgb, (max(1, round(w * f1600)), max(1, round(h * f1600))), interpolation=cv2.INTER_AREA)
+            score_steepness = edge_steepness(small1600, is_face=False)
     else:
         linear16, dec = decode_image_16bit(
             path, half=True, exposure=0.25, gamma=(1, 1), raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
@@ -231,6 +237,13 @@ def analyze_for_culling(
                 ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
                 default=focus(small),
             )
+            if dom:
+                score_steepness = min((float(f.get("edge_steepness") or 0.0) for f in dom), default=0.0)
+            else:
+                f1600 = min(1.0, 1600.0 / max(h, w, 1))
+                red1600 = cv2.resize(linear, (max(1, round(w * f1600)), max(1, round(h * f1600))), interpolation=cv2.INTER_AREA)
+                small1600 = tone(red1600, choose_edit(red1600, []))
+                score_steepness = edge_steepness(small1600, is_face=False)
         else:
             rgb = np.right_shift(linear16, 8).astype(np.uint8)
             faces = _worker_local.faces.analyze(rgb, camera_jpeg=True)
@@ -243,6 +256,12 @@ def analyze_for_culling(
                 ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
                 default=focus(small),
             )
+            if dom:
+                score_steepness = min((float(f.get("edge_steepness") or 0.0) for f in dom), default=0.0)
+            else:
+                f1600 = min(1.0, 1600.0 / max(h, w, 1))
+                small1600 = cv2.resize(rgb, (max(1, round(w * f1600)), max(1, round(h * f1600))), interpolation=cv2.INTER_AREA)
+                score_steepness = edge_steepness(small1600, is_face=False)
 
     dom_b = [f for f in main if f["area"] >= max(x["area"] for x in main) * 0.45] if main else []
     blink_faces = [f for f in dom_b if f["blink"] is not None]
@@ -254,7 +273,7 @@ def analyze_for_culling(
     frontal = float(np.mean([f["frontal"] or 0.0 for f in main])) if main else 0.0
     smile = float(np.mean([f["smile"] or 0.0 for f in main])) if main else 0.0
     sharp_score = score_focus / (score_focus + 0.04)
-    score = 0.78 * sharp_score + 0.15 * (1.0 - blink) + 0.04 * frontal + 0.03 * smile
+    score = 0.68 * sharp_score + 0.25 * (1.0 - blink) + 0.04 * frontal + 0.03 * smile
     fp = fingerprint(small)
 
     return dict(
@@ -270,6 +289,7 @@ def analyze_for_culling(
         faces=faces,
         main_faces=len(main),
         focus=float(score_focus),
+        edge_steepness=float(score_steepness),
         blink=float(blink),
         blink_min=blink_min,
         ear_min=ear_min,
@@ -391,7 +411,7 @@ def prepare_and_cull(req: dict[str, Any]):
     culling = req.get("culling", {})
     cull_enabled = bool(culling.get("enabled", True))
     if cull_enabled:
-        models_dir = (HERE / "models") if (HERE / "models").is_dir() else (HERE.parent / "app/bundle-models")
+        models_dir = HERE / "models"
         records = []
         total = len(filtered)
         engine_cull = str(req.get("engine") or "flux2_local")
@@ -412,17 +432,26 @@ def prepare_and_cull(req: dict[str, Any]):
                 })
 
         sensitivity = str(culling.get("sensitivity", "balanced"))
-        min_focus_map = {"soft": 0.052, "balanced": 0.062, "strict": 0.068}
+        min_focus_map = {"soft": 0.052, "balanced": 0.060, "strict": 0.068}
+        min_stp_face_map = {"soft": 1.12, "balanced": 1.18, "strict": 1.22}
+        min_stp_scene_map = {"soft": 1.68, "balanced": 1.78, "strict": 1.88}
         raw_min_focus = float(culling.get("minFocus", 0.0) or 0.0)
         # Guard against stale/uncalibrated legacy UI values (> 0.25 would reject almost all real camera photos)
         if raw_min_focus > 0.25:
             raw_min_focus = 0.0
-        if not culling.get("dropBlurry", True):
+        drop_blurry = bool(culling.get("dropBlurry", True))
+        if not drop_blurry:
             min_focus = 0.0
+            min_stp_face = 0.0
+            min_stp_scene = 0.0
         elif raw_min_focus > 0.0:
             min_focus = raw_min_focus
+            min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.78)
         else:
-            min_focus = min_focus_map.get(sensitivity, 0.062)
+            min_focus = min_focus_map.get(sensitivity, 0.060)
+            min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.78)
 
         group_and_select(
             records,
@@ -430,6 +459,8 @@ def prepare_and_cull(req: dict[str, Any]):
             min_focus=min_focus,
             drop_blinks=bool(culling.get("dropBlinks", True)),
             lang="en" if en else "de",
+            min_steepness_face=min_stp_face,
+            min_steepness_scene=min_stp_scene,
         )
         # Never end up with 0 photos if strict thresholds dropped an entire set without bursts
         if not any(r["selected"] for r in records) and records:

@@ -263,8 +263,8 @@
       if (typeof p.outputPath === "string") photo.outputPath = p.outputPath;
       if (typeof p.sourceMode === "string") photo.sourceMode = p.sourceMode;
       if (p.culling && typeof p.culling === "object") Object.assign(photo.culling, p.culling);
-      const mf = Number(photo.culling.minFocus);
-      if (!Number.isFinite(mf) || mf < 0 || mf > 0.12) {
+      if (photo.culling.sensitivity !== "balanced" || Number(photo.culling.minFocus) !== 0) {
+        photo.culling.sensitivity = "balanced";
         photo.culling.minFocus = 0;
         migrated = true;
       }
@@ -394,13 +394,9 @@
     if (el("photo-exclude-names")) el("photo-exclude-names").value = photo.excludeNames;
 
     if (el("photo-culling-enabled")) el("photo-culling-enabled").checked = photo.culling.enabled;
-    if (el("photo-cull-sensitivity")) el("photo-cull-sensitivity").value = photo.culling.sensitivity;
     if (el("photo-drop-blurry")) el("photo-drop-blurry").checked = photo.culling.dropBlurry;
     if (el("photo-drop-blinks")) el("photo-drop-blinks").checked = photo.culling.dropBlinks;
     if (el("photo-group-bursts")) el("photo-group-bursts").checked = photo.culling.groupBursts;
-    const mf = Math.max(0, Number(photo.culling.minFocus) || 0);
-    if (el("photo-min-focus")) el("photo-min-focus").value = String(mf);
-    if (el("photo-min-focus-val")) el("photo-min-focus-val").textContent = mf <= 0 ? t("photoMinFocusAuto") : mf.toFixed(3);
     el("photo-cull-details")?.classList.toggle("is-muted", !photo.culling.enabled);
 
     document.querySelectorAll("[data-photo-engine]").forEach((card) => {
@@ -956,10 +952,6 @@
       savePrefs();
       scheduleEstimate();
     });
-    el("photo-cull-sensitivity")?.addEventListener("change", (e) => {
-      photo.culling.sensitivity = e.target.value;
-      savePrefs();
-    });
     el("photo-drop-blurry")?.addEventListener("change", (e) => {
       photo.culling.dropBlurry = e.target.checked;
       savePrefs();
@@ -970,12 +962,6 @@
     });
     el("photo-group-bursts")?.addEventListener("change", (e) => {
       photo.culling.groupBursts = e.target.checked;
-      savePrefs();
-    });
-    el("photo-min-focus")?.addEventListener("input", (e) => {
-      const mf = Math.max(0, Number(e.target.value) || 0);
-      photo.culling.minFocus = mf;
-      if (el("photo-min-focus-val")) el("photo-min-focus-val").textContent = mf <= 0 ? t("photoMinFocusAuto") : mf.toFixed(3);
       savePrefs();
     });
 

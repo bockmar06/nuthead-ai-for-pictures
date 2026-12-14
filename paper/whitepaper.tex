@@ -1,62 +1,47 @@
-\documentclass[10pt,twocolumn]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage[margin=0.72in]{geometry}
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=15mm]{geometry}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{hyperref}
-\usepackage{microtype}
 
-\title{\textbf{Nuthead AI for Pictures: Full-Resolution RAW Development via Semantic Color Oracles, Decoupled Tone Curves, and Shared-Anchored Dual $65^3$ CIE $L^*a^*b^*$ LUTs}}
-\author{Mario Bock\\Independent Researcher\\\texttt{https://github.com/bockmar06/nuthead-ai-for-pictures}}
+\title{\textbf{Nuthead AI for Pictures: Full-Resolution RAW Development via Semantic Color Oracles, Decoupled Tone Curves \& Linked Dual $65^3$ CIE $L^*a^*b^*$ LUTs}}
+\author{Mario Bock, Independent Researcher \\ \texttt{https://github.com/bockmar06/nuthead-ai-for-pictures}}
 \date{December 14, 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Generative image-editing models exhibit remarkable judgment on hard photographic lighting—recovering backlit silhouettes, unwinding extreme mixed casts, and balancing harsh sun—yet exporting synthetic pixels directly ruins photography by capping resolution near $1024$\,px, drifting fine geometry, and clipping highlights. We present \textbf{Nuthead AI for Pictures}, a two-track open-source architecture enforcing one strict invariant: \emph{zero generative pixels leave the statistics estimator}. A temporary $1024$\,px semantic edit serves purely as a color and lighting guide while 100\% of spatial detail stays anchored on the full-resolution ($12\text{--}61$\,MP) 16-bit camera sensor array. Part I outlines the intuitive mental model and visual progression; Part II details mode-adaptive linear preconditioning (\texttt{normal} vs.\ \texttt{dark\_mood}), a $\sim 0.1$\,s flat-patch Immerkaer sensor noise gate, Vision + Fast Guided Filter spatial splitting, decoupled monotonic 1D curves, shared-anchored dual $65^3$ CIE $L^*a^*b^*$ residual LUTs with a 40-cluster entropic Sinkhorn Optimal Transport prior, a continuous multi-factor skin gate, unified culling, and generalization to Log Video Color Grading. Across ten full-resolution personal Sony ARW scenes (ISO $100\text{--}12{,}800$), the pipeline achieves mean foreground $\Delta E_{76}=3.59$ (overall $3.90$), cuts highlight clipping $282\times$ vs.\ naive RAW ($2.824\% \to 0.010\%$), and reaches $22/22$ culling accuracy.
+Generative image-editing models exhibit strong semantic judgment on hard photographic lighting—lifting backlit silhouettes, unwinding heavy party color casts, and balancing mixed indoor/outdoor illumination—yet direct generative export caps resolution near $1024\text{ px}$, drifts micro-geometry, and clips bright whites. \textbf{Nuthead AI for Pictures} enforces one strict invariant: \emph{zero generative pixels ever appear in the exported file}. A bounded $1024\text{ px}$ generative edit serves purely as a semantic color guide grounded by a mode-adaptive RAW hint (\texttt{normal} vs. \texttt{dark\_mood}), while 100\% of spatial detail stays anchored on the full-resolution (12--61 MP) 16-bit sensor array via a $\sim 0.1\text{ s}$ flat-patch Immerkaer sensor noise gate (extracting genuine original RAW monochrome differential grain prior to Pre-LUT denoising), Vision + Fast Guided Filter subject splitting, decoupled 1D curves, shared-anchored dual $65^3$ CIE $L^*a^*b^*$ LUTs with a 40-cluster entropic Sinkhorn Optimal Transport prior, and a continuous worst-case skin safety check. Across 13 personal Sony RAW scenes (ISO 100--12,800), the system achieves mean foreground $\Delta E_{76} = 3.98$, cuts $>98\%$ highlight clipping $271\times$ vs. naive RAW ($2.172\% \to 0.008\%$), skips denoising cleanly on 4/13 low-ISO captures, and transfers 1:1 to video color grading.
 \end{abstract}
 
-\begin{figure*}[t]
+\begin{figure}[h]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_hero_overview.jpg}
-  \caption{End-to-end visual summary across four lighting scenarios: unmodified camera RAW, non-exported $1024$\,px AI color guide, and full-resolution exported RAW keeping 100\% original optical sensor detail.}
-\end{figure*}
+  \caption{Visual summary across four contrasting RAW lighting conditions: Original RAW, non-exported $1024\text{ px}$ AI Color Guide, and Graded Full-Resolution RAW.}
+\end{figure}
 
-\section{Part I: Intuitive Mental Model}
-Direct AI photo editing and global LUTs fail symmetrically: diffusion understands semantic context but softens megapixel textures and warps geometry, whereas rigid global LUTs preserve lens sharpness yet clip backlit skies while lifting shaded portraits (or collapse under monochromatic light). Splitting the pipeline into two isolated tracks resolves both: (1) a \textbf{Supporting Preparation Track} preprocesses linear sensor RAWs symmetrically, unwinds severe color casts, generates a disposable $1024$\,px AI guide, and gates denoising/culling; and (2) a \textbf{Core Full-Resolution Transfer Engine} computes foreground/background separation, independent 1D lightness curves, and dual $65^3$ 3D LUTs directly onto the clean 16-bit sensor data.
+\section{Part I --- Intuitive Overview \& Visual Walkthrough}
+Direct AI editors lose megapixel fidelity and micro-texture, whereas single global LUTs fail whenever sky and shaded subjects overlap in luminance or colored stage light clusters hues together. Nuthead AI runs automated multiscale culling, roll/tilt horizon alignment, and shared linear preconditioning first (\texttt{normal} vs. \texttt{dark\_mood}), evaluates the local $1024\text{ px}$ AI oracle strictly as a non-exported statistical target, and renders all final edits directly onto untouched 16-bit RAW data. Operating at $1024\text{ px}$ preserves fine facial features so the oracle avoids harsh global contrast; passing a preconditioned photographic hint avoids generic AI looks (\texttt{fig4\_raw\_preparation\_for\_ai.jpg}). Figure \texttt{fig5\_ai\_to\_raw\_walkthrough.jpg} details the full-frame progression from preconditioning through Vision + Fast Guided Filter matting, separate 1D lightness curves, linked dual $65^3$ LUTs, and perceptual safety guards.
 
-\begin{figure*}[t]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig2_pipeline_concept.pdf}
-  \caption{Two-track architecture separating aesthetic guidance ($1024$\,px non-exported oracle) from full-resolution 16-bit sensor rendering.}
-\end{figure*}
+\section{Part II --- Algorithmic Specification}
+\subsection{Mode-Adaptive Linear Preconditioning \& Aligned Prompts}
+Linear 16-bit sensor luminance $Y$ defines shadow fraction $d_{\text{frac}} = \text{mean}(Y < 0.015)$. When $d_{\text{frac}} \le 0.55$ (\texttt{normal}), filmic exposure gain and cast-proportional white balance unwind clustered monochromatic casts and fan midtone saturation ($c_{\text{boost}} \in [1.05, 1.55]$). When $d_{\text{frac}} > 0.55$ (\texttt{dark\_mood}), exposure anchors strictly on YuNet faces or salient highlights while smoothstep-gating shadow lifting so dark backgrounds remain near $L^* = 0$, paired with an aligned scene-adaptive oracle prompt.
 
-Spatial splitting via Vision + RGB Fast Guided Filter prevents highlights in bright overcast skies or indoor windows from clipping while foreground faces lift naturally, and automatically activates a \texttt{dark\_mood} toe lock near $L^*=0$ when scenes are genuinely nocturnal ($\text{dark\_frac} > 0.55$). Similarly, gamut-spreading preconditioning fans clustered raw hues (e.g., ISO 5000 magenta stage lighting) across the $(a^*, b^*)$ plane before fitting linked foreground/background $65^3$ lattices anchored to a Shared Scene prior.
-
-\section{Part II: Algorithmic Specification}
-
-\subsection{Linear Preconditioning \& \texttt{dark\_mood} Anchoring}
-From linear sensor RGB $\mathbf{x}_{\text{lin}} \in [0,1]^{H\times W\times 3}$, luminance $Y$ defines darkness fraction $d_{\text{frac}}=\operatorname{mean}(Y<0.015)$. Under standard scenes ($d_{\text{frac}} \le 0.55$), filmic exposure gain $g_e \in [0.72, 15.0]$ combines median/peak scaling with a hue-preserving rational shoulder ($\text{knee}=0.36$), monochromatic illuminant unwinding proportional to hue concentration $\text{mono}_{r0}$, midtone shadow lift toward $L^*=52$, and midtone chroma spreading ($\text{clip}(18.5/\max(C_{50},8),1.05,1.55)$). Under \texttt{dark\_mood} ($d_{\text{frac}}>0.55$), exposure anchors strictly to YuNet faces or salient bright subjects ($g_e \le 12.0$) while attenuating shadow lift above $L^*=10$, paired with \texttt{DARK\_SCENE\_QUALITY\_PROMPT} so black curtains and night skies remain authentically dark.
-
-\subsection{Flat-Patch Sensor Noise Gate ($\sim 0.1$\,s)}
-Because EXIF ISO misses heavy exposure pushes on low-ISO RAWs, \texttt{measure\_sensor\_noise} evaluates Immerkaer's zero-mean $3\times 3$ noise MAD across the lowest quartile of blurred Sobel edge strength in a $3\times 3$ native grid:
-\begin{equation}
+\subsection{Flat-Patch Sensor Noise Gate \& Genuine Original RAW Grain}
+Across $3\times 3$ grids of $192\times 192$ textureless patches ($4 < L^* < 92$):
+\[
   \text{noiseIndex} = \max\!\left(\frac{\sigma_{\text{flat},L}}{0.30},\; \frac{\sigma_{\text{flat},C}}{0.60},\; \frac{\sigma_{\text{shad},L}}{0.45},\; \frac{\sigma_{\text{shad},C}}{0.90}\right).
-\end{equation}
-Low-ISO frames with $\text{noiseIndex} < 1.0$ ($0.611\text{--}0.716$) skip denoising cleanly (\texttt{skipped\_clean}, $\sigma_{\text{grain}}=0$), whereas noisy files ($1.936\text{--}8.446$ up to ISO 12,800) run Pre-LUT CoreML SCUNet ($\tau_{\text{keep}}=0.22$) \emph{prior} to nonlinear LUT bends.
+\]
+Clean scenes ($\text{noiseIndex} < 1.0$, ISO $< 2500$) bypass filtering untouched (\texttt{skipped\_clean}). High-ISO scenes run Pre-LUT CoreML \texttt{SCUNet-Real} preserving $22\%$ texture while extracting the monochrome high-pass differential $(Y_{\text{orig}} - Y_{\text{clean}}) - G_{1.4} * (Y_{\text{orig}} - Y_{\text{clean}})$ into \texttt{orig\_grain\_i8} and blending gently into midtone Lab $L^*$ after LUT completion—zero synthetic grain.
 
-\subsection{Decoupled Curves \& Dual $65^3$ Shared-Anchored Solver}
-Vision mattes refined by 3-channel Guided Filtering ($r=16, \varepsilon=0.0012$) drive linear-light foreground EV matching ($g_{\text{fg}} \in [2^{-0.8}, 2^{2.5}]$) and independent 13-quantile monotonic 1D curves. Inside \texttt{lut3d.py}, 40 weighted K-means clusters build an entropic Sinkhorn Optimal Transport plan ($c_{ij}=(\Delta L^*/1.35)^2+\Delta a^{*2}+\Delta b^{*2}$, bandwidth $210.0$), followed by 3-scale Gaussian confidence blending, 2-pass Huber IRLS, $5\times$ skin weighting, and Bi-Lipschitz $L^*$ slope bounds $[0.45, 1.65]\Delta_{\text{step}}$, anchoring foreground and background lattices to a Shared Scene prior.
+\subsection{Matting, Dual $65^3$ Lattices, Skin Check \& Multiscale Culling}
+Vision + 3-channel Guided Filter ($r=16, \varepsilon=0.0012$) yields soft matte $\mathbf{M}_{\text{fg}}$. Separate 13-quantile 1D lightness curves precede dual $65^3$ lattices computed with a 40-cluster entropic Sinkhorn prior and anchored toward a shared scene prior. A continuous skin safety check (\texttt{calm\_w} $\in [0, 0.95]$) compares post-LUT facial dynamics back against the original RAW, paired with pure-$L^*$ \texttt{tanh} highlight protection ($L^* > 89$) and noise-cleaned multiscale edge-steepness culling with flicker-immune ORB+RANSAC burst deduplication.
 
-\subsection{Continuous Skin Gate, Highlight Shoulder \& Culling}
-Per-face skin calibration weight $\text{calm\_w} \in [0, 0.95]$ scales continuously with facial dynamic/micro-detail disparity, chromatic excess, surround chroma separation ($\in[0.85,1.15]$), face area fraction ($\in[0.65,1.0]$), and LUT push, preserving lively contrast on crisp portraits (\texttt{A7S08235} $\text{calm\_w}=0.020$, face $\Delta E: 7.27\to 3.56$) while curbing flat tungsten overshoot. Pure-$L^*$ highlight compression ($\text{knee}=89.0$) reduces $>98\%$ clipping $282\times$ ($2.824\% \to 0.010\%$). Automated culling unifies image scale ($\le 3600$\,px), bypasses dark companion JPEGs, scores dominant portraits via $0.35\,f_{\text{eye}} + 0.65\,f_{\text{face}}$ ($0.45\times$ on non-face scenes), and uses bilateral blendshapes + landmark EAR + \texttt{look\_down} cues ($22/22$ accuracy).
+\section{13-Scene Aggregate Benchmark \& Video Outlook}
+Across 13 full-resolution Sony ARWs (ISO 100--12,800): mean foreground $\Delta E_{76} = 3.98$, overall $\Delta E_{76} = 4.05$, mean $>98\%$ clipping reduced $271\times$ ($2.172\% \to 0.008\%$), 4/13 clean captures skipped denoising. Because automated video segmentation/matting tools now provide clean temporal masks, this entire pipeline transfers 1:1 to Log/RAW video via camera OETF inversion and 1--3 keyframe oracle queries per shot (zero temporal flicker); a Proof of Concept follows shortly ahead of full release in Nuthead AI (\url{https://bewegtbild-bock.de/nuthead-ai}).
 
-\section{Extension to Log Video Color Grading}
-Replacing RAW demosaicing with exact logarithmic inverse OETFs (Sony S-Log3, Apple Log, ARRI LogC3/C4) enables keyframe-oracle video grading: running the $1024$\,px oracle once per editorial cut prevents temporal flicker while exporting dual $65^3$ lattices directly as GPU-native \texttt{.cube} 3D LUTs stabilized across multicam angles via Sinkhorn OT.
-
-\section*{License \& Attribution}
-Released by Mario Bock under the Mario Bock Permissive Commercial \& Prominent UI Attribution License v1.0 requiring visible attribution inside derivative Initiation Interfaces.
+\medskip
+\noindent\textbf{License:} Apache License, Version 2.0 + Prominent UI Attribution requiring visible display of \texttt{with algorithm by Mario Bock} at the user initiation control.
 \end{document}

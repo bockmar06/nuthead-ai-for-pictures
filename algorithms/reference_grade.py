@@ -71,7 +71,6 @@ def find_photo_denoise_bin(explicit: str | Path | None = None) -> Path | None:
     here = Path(__file__).resolve()
     candidates.extend([
         here.parents[1] / "runtime/bin/nuthead-photo-denoise",
-        here.parents[1] / "app/bundle-runtime/bin/nuthead-photo-denoise",
         here.parents[2] / "Resources/runtime/bin/nuthead-photo-denoise",
     ])
     for c in candidates:
@@ -89,8 +88,6 @@ def find_photo_denoise_model(explicit: str | Path | None = None) -> Path | None:
     here = Path(__file__).resolve()
     candidates.extend([
         here.parent / "models/photo_denoise.mlmodelc",
-        here.parents[1] / "app/bundle-models/photo_denoise.mlmodelc",
-        here.parents[2] / "Resources/algorithms/models/photo_denoise.mlmodelc",
         here.parents[2] / "Resources/photo/models/photo_denoise.mlmodelc",
     ])
     for c in candidates:
@@ -804,21 +801,8 @@ def _weighted_median_1d(values: np.ndarray, weights: np.ndarray) -> float:
 def _detect_yunet_faces(rgb: np.ndarray, min_area: int = 250, score_threshold: float = 0.50) -> list[Any]:
     """Detects faces via bundled YuNet ONNX classifier cleanly on an RGB uint8 image."""
     h, w = rgb.shape[:2]
-    here = Path(__file__).resolve()
-    yunet = next(
-        (
-            p
-            for p in (
-                here.parent / "models/face_detection_yunet_2023mar.onnx",
-                here.parents[1] / "app/bundle-models/face_detection_yunet_2023mar.onnx",
-                here.parents[2] / "Resources/algorithms/models/face_detection_yunet_2023mar.onnx",
-                here.parents[2] / "Resources/photo/models/face_detection_yunet_2023mar.onnx",
-            )
-            if p.is_file()
-        ),
-        None,
-    )
-    if yunet is None or h < 32 or w < 32:
+    yunet = Path(__file__).resolve().parent / "models/face_detection_yunet_2023mar.onnx"
+    if not yunet.is_file() or h < 32 or w < 32:
         return []
     det = cv2.FaceDetectorYN.create(str(yunet), "", (w, h), score_threshold=score_threshold)
     _, found = det.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -1414,6 +1398,7 @@ def render_with_reference(
 
     # Pre-LUT Neural Denoising BEFORE Stage 2b/3/4 ONLY when fast flat-patch sensor noise check confirms real noise
     full_is_lifted = False
+    orig_grain_i8: np.ndarray | None = None
     noise_stats = measure_sensor_noise(full, precond_params, fg_ev_gain)
     raw_exif_iso = float(meta_exif.get("iso") or 0.0)
     noise_needed = bool(noise_stats.get("noiseIndex", 0.0) >= 1.0 or raw_exif_iso >= 2500.0)
@@ -1444,6 +1429,22 @@ def render_with_reference(
             clean_u16, d_meta = _run_coreml_pre_denoise(
                 lifted_u16, prelim_iso, resolved_denoise_bin, resolved_denoise_model, texture_keep=0.22
             )
+            if clean_u16 is not None and prelim_iso >= 5000.0:
+                orig_y = (
+                    0.2126 * lifted_u16[..., 0].astype(np.float32)
+                    + 0.7152 * lifted_u16[..., 1].astype(np.float32)
+                    + 0.0722 * lifted_u16[..., 2].astype(np.float32)
+                ) * (100.0 / 65535.0)
+                cln_y = (
+                    0.2126 * clean_u16[..., 0].astype(np.float32)
+                    + 0.7152 * clean_u16[..., 1].astype(np.float32)
+                    + 0.0722 * clean_u16[..., 2].astype(np.float32)
+                ) * (100.0 / 65535.0)
+                diff_y = orig_y - cln_y
+                fine_y = diff_y - cv2.GaussianBlur(diff_y, (0, 0), 1.4)
+                mad_y = max(float(np.median(np.abs(fine_y[::4, ::4]))) * 1.4826, 0.25)
+                orig_grain_i8 = np.clip(np.round((fine_y / mad_y) * 32.0), -112, 112).astype(np.int8)
+                del orig_y, cln_y, diff_y, fine_y
             del lifted_u16
             denoiser_meta = {**d_meta, **noise_stats}
             if clean_u16 is not None:
@@ -1624,10 +1625,10 @@ def render_with_reference(
         np.uint16(np.round(post_lut_rgb_s * 65535.0)),
     )
     denoise_iso = eff_iso * 0.90
-    # Subtle monochrome micro-grain ONLY when noise gate ran denoising and sensor noise was heavy
+    # Subtle monochrome luminance micro-grain from the ORIGINAL RAW residual ONLY (zero synthetic grain)
     grain_sigma = (
         float(np.clip((np.log2(prelim_iso / 5000.0) / 2.4) * 0.78, 0.0, 0.78))
-        if (noise_needed and denoiser_meta.get("mode") != "skipped_clean" and prelim_iso >= 5000.0)
+        if (orig_grain_i8 is not None and noise_needed and denoiser_meta.get("mode") != "skipped_clean" and prelim_iso >= 5000.0)
         else 0.0
     )
 
@@ -1865,14 +1866,11 @@ def render_with_reference(
 
         iy0, ix0 = ty0 - py0, tx0 - px0
         h_t, w_t = ty1 - ty0, tx1 - tx0
-        if grain_sigma > 0.02:
-            seed = ((ty0 * 73856093) ^ (tx0 * 19349663) ^ 42) & 0xFFFFFFFF
-            rng = np.random.default_rng(seed)
-            raw_g = rng.standard_normal((h_t, w_t), dtype=np.float32)
-            soft_g = cv2.GaussianBlur(raw_g, (0, 0), 0.45) * 1.65
+        if grain_sigma > 0.02 and orig_grain_i8 is not None:
+            real_g = orig_grain_i8[ty0:ty1, tx0:tx1].astype(np.float32) * (1.0 / 32.0)
             l_inner = lab[iy0 : iy0 + h_t, ix0 : ix0 + w_t, 0]
             g_mask = _smoothstep((l_inner - 6.0) / 12.0) * _smoothstep((92.0 - l_inner) / 12.0)
-            lab[iy0 : iy0 + h_t, ix0 : ix0 + w_t, 0] = np.clip(l_inner + soft_g * grain_sigma * g_mask, 0.0, 99.5)
+            lab[iy0 : iy0 + h_t, ix0 : ix0 + w_t, 0] = np.clip(l_inner + real_g * grain_sigma * g_mask, 0.0, 99.5)
 
         graded_rgb16 = np.uint16(np.round(np.clip(cv2.cvtColor(lab.astype(np.float32, copy=False), cv2.COLOR_LAB2RGB), 0.0, 1.0) * 65535.0))
 
