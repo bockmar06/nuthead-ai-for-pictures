@@ -1,66 +1,75 @@
 # Nuthead AI for Pictures
 
-**Full-Resolution RAW Culling & Piecewise Neural-Reference Color Transfer for Apple Silicon**
+**Full-Resolution RAW Culling & Piecewise Neural-Reference Color Transfer**
 
 *Authored by **Mario Bock**, Independent Researcher* · [Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf) · [Full Nuthead AI Video + Photo Suite](https://bewegtbild-bock.de/nuthead-ai)
 
-![Nuthead AI for Pictures Hero Walkthrough](paper/figures/fig2_stage_walkthrough_portrait.jpg)
+![Nuthead AI for Pictures — Original RAW, AI Color Guide, and Graded Full-Res RAW](paper/figures/fig1_hero_overview.jpg)
 
 ---
 
-## Key Idea
+## The Core Idea in 30 Seconds
 
-Direct generative image-to-image models excel at global exposure recovery, white balance, and photographic contrast—but exporting synthetic pixels directly destroys megapixel resolution, subtly alters faces/foliage, clips highlights, and adds diffusion chroma speckle. Conversely, global LUTs break on mixed lighting and unconditional skin clamping washes crisp portraits gray.
+Image-editing AI models have become remarkably good at judging difficult lighting—fixing backlit silhouettes, recovering shadow balance, and unwinding harsh color casts. **Yet directly saving an AI-edited image ruins photography:** output resolution shrinks to $\sim 1024\text{ px}$, fine textures turn plastic, faces drift subtly, and bright whites clip.
 
-**Nuthead AI for Pictures (`v1.1.0`)** never exports a single generative pixel. Instead, it treats a local 1024 px generative pass (`FLUX.2-klein-4B` Q4\_0 on Apple Metal) purely as a **non-exported aesthetic color oracle**, transferring its grading onto the full-resolution (12–61 MP) 16-bit sensor RAW image through:
+**Nuthead AI for Pictures never exports a single AI-generated pixel.**
 
-1. **Multi-Format 16-bit RAW Ingest & Culling:** Apple `CIRAWFilter` + `rawpy`/LibRaw 16-bit linear decode, Sony roll/tilt horizon straightening, YuNet focus + MediaPipe blink/burst culling (`A7S08238` vs `A7S08235`), and click-only camera profile updates (`cameras.xml`, `camconst.json`, DNGLab, custom `.xml/.json/.toml` with strict Offline blocking).
-2. **Gamut-Spreading Linear Preconditioning & Fast Sensor Noise Gate (`v1.1.0`):** Expands compressed underexposed linear RAW clusters symmetrically for both proxy and sensor anchor ($C_{95}$ up to $+60\%$), then runs a ~0.1 s **flat-patch Immerkaer sensor noise test** (`noiseIndex >= 1.0`). Clean low-ISO RAWs (`KEF07129`, `A7309525`, `A7309377`, `IMG08424`, `noiseIndex = 0.61–0.72`) skip denoising completely (`skipped_clean`, zero optical softening), while pushed high-ISO captures (`1.98–2.28`) run Pre-LUT CoreML SCUNet *before* nonlinear LUT distortion.
-3. **Foreground/Background Guided Matting + Parallel Dual $65^3$ CIE $L^*a^*b^*$ LUTs + Detail-Gap Skin Gate (`v1.1.0`):** Apple Vision + Fast Guided Filter separation drives shared-anchored Dual $65^3$ residual lattices regularized with a 40-cluster entropic Sinkhorn Optimal Transport prior, 2-pass IRLS, $5\times$ inner-face skin weighting, Bi-Lipschitz monotonicity bounds, and warm-skin shadow locks. A per-face **Luminance-Detail-Gap Skin Gate** spares natural well-modeled portraits (`A7S08235` `calm_w = 0.053`, face $\Delta E_{76}: 7.27 \to 3.56$) while curbing orange buildup on flatly lit profiles (`0.59–0.80`), capped by a pure-$L^*$ highlight shoulder and noise-gated micro-grain.
+Instead, it lets the generative model act strictly as a temporary **aesthetic color & lighting guide** at `1024 px`, then mathematically transfers *only its light, contrast, and color relationships* onto your original full-resolution (12–61 MP) 16-bit camera RAW:
 
-### Verified Personal Sony RAW Benchmark ($n = 7$ Scenes + Burst Pair)
+![End-to-End Two-Track Architecture](paper/figures/fig2_pipeline_concept.svg)
 
-| Metric | Mean / Result (`v1.1.0`) |
+---
+
+## How Colors & Brightness Move From AI Guide to Full-Res RAW
+
+Rather than pushing an entire photograph through one rigid filter, the transfer splits the problem into simple, interpretable steps:
+
+1. **Separate Foreground People from Background Light (`fig3`):**
+   Applying one global curve to a backlit photo fails—brightening shaded faces blows out the sky behind them. A Vision + Fast Guided Filter matte separates subject from environment so each gets its own smooth 1D lightness curve. When a scene is genuinely nocturnal or dark-stage (`> 55%` dark luminance), a dedicated `dark_mood` curve anchors the background near black ($L^* \to 0$) instead of lifting night skies into haze.
+
+![Where Brightness Curves Act: Foreground vs. Background Decomposition](paper/figures/fig3_spatial_split_and_curves.jpg)
+
+2. **Spread Clustered Hues & Fit Dual $65^3$ CIE $L^*a^*b^*$ 3D LUTs (`fig4`):**
+   Underexposed or heavily tinted RAWs (e.g., magenta stage lights) cluster tightly into one small corner of the color wheel, starving any 3D LUT of distinct samples. A simple lightweight preconditioning step unwinds heavy monochromatic casts and fans midtones out *symmetrically* for both the AI preview and the full-res sensor anchor. Paired foreground and background $65^3$ 3D LUTs—both regularized toward a Shared Scene prior with a 40-cluster entropic Sinkhorn Optimal Transport map—then transfer color smoothly without matte edge halos or loss of optical lens sharpness.
+
+![How Colors Transfer: Gamut Spreading and Dual 65^3 CIE Lab 3D LUTs](paper/figures/fig4_color_transfer_and_3dlut.jpg)
+
+3. **Keep Skin Natural & Protect Highlights (`fig5`):**
+   An unconditional skin desaturation clamp ruins crisp, already well-lit portraits. A continuous multi-factor skin gate scales restraint from near `0.00` on high-contrast daylight/studio portraits (`A7S08235`) up toward `0.65–0.95` only when lighting is flat and pushed too orange, finished by a pure-luminance highlight shoulder ($L^* > 89$).
+
+![Adaptive Perceptual Guards: Continuous Skin Gate and Highlight Recovery](paper/figures/fig5_skin_calibration_and_highlights.jpg)
+
+4. **Supporting Steps (Denoise Only When Needed + Automated Culling):**
+   - **Pre-LUT Sensor Noise Gate (`fig6`):** A fast (~0.1 s) flat-patch Immerkaer noise index skips denoising completely on clean ISO 100–640 RAWs (`skipped_clean`), while denoising pushed high-ISO captures *before* steep tone curves amplify sensor speckles.
+   - **Automated Sharpness, Blink & Burst Culling (`fig7`):** Combines eye-weighted portrait focus (`0.35 * eye + 0.65 * face`) on a unified `<= 3600 px` scale, automatic half-res RAW fallback when camera companion JPEGs are too dark, and look-down-safe multi-cue blink filtering before EXIF-chronological batch grading.
+
+| Supporting Denoise Gate (`fig6`) | Culling & Multi-Scene Benchmark (`fig7`) |
 |---|---|
-| Hallucinated geometry | **0.0%** (100% full-res optical sensor detail) |
-| Foreground color fit to neural oracle | **$\Delta E_{76} = 3.01$** ($3.20$ overall across 7 scenes) |
-| Highlight clipping ($L^* > 98\%$) | **$0.015\%$** ($277\times$ less than naive RAW $4.152\%$; $74\times$ less than AI ref $1.115\%$) |
-| Clean-RAW Noise Gate separation | **4 / 7 Clean Skipped (`0.61–0.72`) vs. 3 / 7 Denoised (`1.98–2.28`)** |
-
-See [the expanded Technical Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf) (also in [`paper/whitepaper.md`](paper/whitepaper.md) and [`paper/whitepaper.tex`](paper/whitepaper.tex)), covering all mathematical stages, parameter justifications, visual walkthroughs (`fig1`–`fig9`), ablations, and the extension to **Log Video Color Grading** (Sony S-Log3, Apple Log, ARRI LogC3/C4).
+| ![Supporting Noise Gate](paper/figures/fig6_pre_lut_denoise_gate.jpg) | ![Automated Culling and Benchmark](paper/figures/fig7_culling_and_benchmark.jpg) |
 
 ---
 
-## Standalone macOS App (`v1.1.0`)
+### Verified 10-Scene Personal Sony RAW Benchmark (`v1.2.0` / `8.2.7` Engine)
 
-Prebuilt signed & Apple-notarized Universal/ARM64 installer available in **[GitHub Releases (`v1.1.0`)](https://github.com/bockmar06/nuthead-ai-for-pictures/releases/tag/v1.1.0)**:
-- `nuthead-ai-for-pictures.dmg` (+ `.sha256`)
+Across 10 full-resolution personal Sony ARW scenes (`ILCE-7M4`, `ILCE-7SM3`, `ILCE-7M3`, `ILCE-6500`; `ISO 100–12,800`, 12–33 MP):
+
+| Metric | Result (`v1.2.0` Engine) |
+|---|---|
+| Hallucinated geometry | **0.0%** (100% native 16-bit sensor detail) |
+| Color fidelity to AI oracle ($n = 10$) | **Mean Overall $\Delta E_{76} = 3.90$** (**Foreground $\Delta E_{76} = 3.59$**) |
+| Highlight clipping ($L^* > 98\%$) | **0.010%** (**$282\times$ less** than naive RAW `2.824%`; **$90\times$ less** than AI guide `0.902%`) |
+| Clean-RAW Noise Gate separation | **4 / 10 Clean Skipped (`0.611–0.716`)** vs. **6 / 10 Pre-LUT Denoised (`1.936–8.446`)** |
+| Unified Culling Matrix ($n = 22$ test shots) | **22 / 22 (100%)** separation across blurry, blink, sharp portrait & detail frames |
+
+For the complete step-by-step intuitive walkthrough (**Part I**) and exact mathematical formulation (**Part II**, including generalization to **Log Video Color Grading**), see the **[Technical Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf)** (also in [`paper/whitepaper.md`](paper/whitepaper.md) and [`paper/whitepaper.tex`](paper/whitepaper.tex)).
+
+---
+
+## Standalone macOS App & CLI
+
+Prebuilt signed & Apple-notarized installer available in **[GitHub Releases](https://github.com/bockmar06/nuthead-ai-for-pictures/releases)**:
 - Supports **English & German**, **System Light / Dark Mode**, strict **Offline Mode** switch, chronological EXIF renaming, optional 16-bit TIFF export, and drag-and-drop folders/RAWs.
-- **Model weights downloaded separately on demand:** To keep the open-source DMG lightweight (~192 MB) and respect upstream weights cleanly, generative weights (**FLUX.2-klein-4B Q4\_0 + Qwen3-4B + FLUX.2-VAE**, Apache-2.0, ~5.1 GB) are **not bundled** inside the DMG. In Step 3 of the app, click *"Download AI model"* (or point to an existing local folder such as an existing Nuthead AI installation). Runs locally on Apple Silicon Macs with $\ge 16\text{ GB}$ RAM; older Macs automatically run **Cull only**.
-
----
-
-## Repository Layout & Building from Source
-
-```
-nuthead-ai-for-pictures/
-├── algorithms/               # Pure-Python + OpenCV/CoreML/Metal grading, culling, & Swift CoreML helpers
-│   ├── cli.py                # Standalone CLI entrypoint
-│   ├── reference_grade.py    # Preconditioning, pre-LUT CoreML denoise, dual 65^3 LUT, skin/highlight/grain
-│   ├── lut3d.py              # Hierarchical 65^3 CIE Lab 3D LUT + Sinkhorn OT + bi-Lipschitz solver
-│   ├── local_gen.py          # 1024px Metal sd-cli driver
-│   ├── rgb_matting.py        # Vision + Fast Guided Filter matting
-│   ├── photo_core.py / faces_cpu.py / raw_compat.py / auto_straighten.py
-│   └── swift/                # Native macOS CoreML, Vision, and CIRAWFilter CLI helpers
-├── app/                      # Tauri 2 + Rust standalone macOS desktop app
-├── paper/                    # English Whitepaper (.md, .tex, .html, compiled PDF) & EXIF-free figures
-├── scripts/                  # build-swift-helpers.sh, stage-bundle-runtime.sh, release-sign.sh, notarize.sh
-├── LICENSE                   # Mario Bock Permissive Commercial & Prominent UI Attribution License v1.0
-├── NOTICE
-└── THIRD_PARTY_NOTICES.md    # Upstream dependencies & license inventory
-```
-
-### Python CLI Usage
+- **Model weights downloaded separately on demand:** To keep the open-source installer lightweight and respect upstream weights cleanly, generative weights (**FLUX.2-klein-4B Q4\_0 + Qwen3-4B + FLUX.2-VAE**, Apache-2.0, ~5.1 GB) are not bundled inside the DMG and are downloaded directly inside Step 3 (or pointed to an existing local weights folder).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -73,14 +82,6 @@ python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --model-dir ~/Library
 python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --cull-only
 ```
 
-### Building the macOS App
-
-```bash
-./scripts/build-swift-helpers.sh
-./scripts/stage-bundle-runtime.sh   # or install Python deps manually
-cd app && cargo tauri build --bundles app
-```
-
 ---
 
 ## License & Mandatory Prominent Attribution
@@ -88,7 +89,7 @@ cd app && cargo tauri build --bundles app
 All original source code, algorithms, and documentation authored by **Mario Bock** are licensed under the **Mario Bock Permissive Commercial & Prominent UI Attribution License (v1.0)** ([`LICENSE`](LICENSE)).
 
 - **Commercial use, derivative apps, plugins, and services are explicitly permitted.**
-- Any derivative product with a graphical or interactive UI **MUST display a clear, legible, unobscured notice directly inside the Initiation Interface** where users enable, configure, or start the algorithm (not solely hidden in a footer or About dialog):
+- Any derivative product with a graphical or interactive UI **MUST display a clear, legible, unobscured notice directly inside the Initiation Interface** where users enable, configure, or start the algorithm:
 
   > `Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)`
 

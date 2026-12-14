@@ -13,7 +13,7 @@ from PIL import Image, ImageCms
 
 from photo_core import choose_edit, denoise_rgb, tone
 from raw_compat import decode_image_16bit, read_exif_metadata
-from reference_grade import develop_raw, prepare_basis_preview
+from reference_grade import develop_raw, prepare_basis_preview, prepare_basis_preview_with_meta
 
 BASE_QUALITY_PROMPT = (
     "Natural, gentle photo editing of this exact photograph as captured by a professional camera, "
@@ -23,15 +23,25 @@ BASE_QUALITY_PROMPT = (
     "Preserve fine detail in both highlights and shadows with clean white balance. "
     "Keep the exact people, expressions, clothing, background, and composition unchanged."
 )
+DARK_SCENE_QUALITY_PROMPT = (
+    "Natural, gentle photo editing of this exact photograph as captured by a professional camera, "
+    "with neutral, even contrast and gentle, restrained, realistic colors. "
+    "Expose the main subjects, instruments, and lit faces naturally with clean, lifelike tones, "
+    "while keeping naturally dark backgrounds, night ambience, and dark stage areas authentically dark — "
+    "do not brighten black curtains, night skies, or dark shadows into washed-out gray. "
+    "Preserve fine detail in both highlights and shadows with clean white balance. "
+    "Keep the exact people, expressions, clothing, background, and composition unchanged."
+)
 DEFAULT_EDIT_PROMPT = BASE_QUALITY_PROMPT
 
 
-def build_edit_prompt(user_prompt: str | None = None) -> str:
-    """Always enforces baseline photographic quality rules and appends any user style instructions."""
+def build_edit_prompt(user_prompt: str | None = None, scene_mode: str = "normal") -> str:
+    """Enforces scene-adaptive photographic quality rules and appends optional user instructions."""
+    base = DARK_SCENE_QUALITY_PROMPT if scene_mode == "dark_mood" else BASE_QUALITY_PROMPT
     extra = str(user_prompt or "").strip()
-    if not extra or extra == BASE_QUALITY_PROMPT:
-        return BASE_QUALITY_PROMPT
-    return f"{BASE_QUALITY_PROMPT} Additional style guidance: {extra}"
+    if not extra or extra == BASE_QUALITY_PROMPT or extra == DARK_SCENE_QUALITY_PROMPT:
+        return base
+    return f"{base} Additional style guidance: {extra}"
 
 
 def find_sd_cli(explicit: str | Path | None = None) -> Path | None:
@@ -102,11 +112,11 @@ def generate_flux2_reference(
 
     basis_path = work_dir / f"{raw_path.stem}_RAW_basis.jpg"
     ref_out = work_dir / f"{raw_path.stem}_KI_Referenz.png"
-    _, tw, th, _ = prepare_basis_preview(
+    _, tw, th, precond_meta = prepare_basis_preview_with_meta(
         raw_path, basis_path, max_edge=1024, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
     )
 
-    clean_prompt = build_edit_prompt(prompt)
+    clean_prompt = build_edit_prompt(prompt, scene_mode=str(precond_meta.get("scene_mode") or "normal"))
     total_ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
     target_steps = max(1, min(int(steps), 20))
     init_strength = 0.60

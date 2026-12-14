@@ -67,12 +67,6 @@
     photoFluxOfflineNote: "Offline-Modus aktiv — Download pausiert. Du kannst einen lokal gespeicherten Modell-Ordner wählen oder „Nur aussortieren“ nutzen.",
     photoFluxDlProgress: (idx, total, pct) => `Lade KI-Modell (${idx}/${total} · ${pct} %)…`,
     photoFluxDlDone: "Lokales KI-Modell erfolgreich geladen und einsatzbereit.",
-    photoPromptLabel: "Zusätzlicher Stil / Look (optional)",
-    photoPromptPh: "z. B. Warm / Film-Look, sanfter Kontrast…",
-    photoPromptBaseNote: "Automatisch immer aktiv: natürliche Hauttöne, sinnvolle Belichtung, keine ausgebrannten Lichter und unverändertes Motiv. Zusätzliche Stilwünsche sind optional.",
-    photoPresetNatural: "Natürlich / Editorial",
-    photoPresetWarm: "Warm / Film-Look",
-    photoPresetCrisp: "Klar / Kontrastreich",
     photoStrengthLabel: "Look-Stärke",
     photoAllowCrop: "Smart-Crop / Geraderichten übernehmen",
     photoExportTiff: "Zusätzlich verlustfreies 16-Bit TIFF exportieren",
@@ -175,12 +169,6 @@
     photoFluxOfflineNote: "Offline mode active — download disabled. Pick a local model folder or use “Cull only”.",
     photoFluxDlProgress: (idx, total, pct) => `Downloading AI model (${idx}/${total} · ${pct}%)…`,
     photoFluxDlDone: "Local AI model downloaded and ready.",
-    photoPromptLabel: "Additional style / look (optional)",
-    photoPromptPh: "e.g. Warm / film look, gentle contrast…",
-    photoPromptBaseNote: "Always active automatically: natural skin tones, balanced exposure, highlight protection, and original subject preservation. Additional style notes are optional.",
-    photoPresetNatural: "Natural / Editorial",
-    photoPresetWarm: "Warm / Film look",
-    photoPresetCrisp: "Crisp / Contrast",
     photoStrengthLabel: "Look strength",
     photoAllowCrop: "Apply smart crop / straightening",
     photoExportTiff: "Also export lossless 16-bit TIFF",
@@ -220,21 +208,6 @@
 
   Object.assign(I18N.de, de);
   Object.assign(I18N.en, en);
-
-  const LOOK_PRESETS = {
-    natural: {
-      de: "Dezenter Editorial-Look, feiner neutraler Kontrast, natürliche Farbbalance",
-      en: "Subtle editorial look, gentle neutral contrast, natural color balance",
-    },
-    warm: {
-      de: "Warmer Analog-Film-Look, cremige Hauttöne, weicher Lichter-Übergang",
-      en: "Warm analog film look, creamy skin tones, smooth highlight rolloff",
-    },
-    crisp: {
-      de: "Klarer moderner Look, knackiger Kontrast, saubere Neutraltöne, feine Detailzeichnung",
-      en: "Crisp modern look, punchy contrast, clean neutrals, crisp micro-detail clarity",
-    },
-  };
 
   const PHOTO_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M5 17l4.2-4 3 2.8 3.2-3.4L19 17"/></svg>`;
 
@@ -300,7 +273,10 @@
         photo.engine = "cull_only";
         migrated = true;
       }
-      if (typeof p.prompt === "string") photo.prompt = p.prompt;
+      if (p.prompt) {
+        photo.prompt = "";
+        migrated = true;
+      }
       if (typeof p.strength === "number") photo.strength = p.strength;
       if (!Number.isFinite(photo.strength) || photo.strength < 0.2 || photo.strength > 1.0) {
         photo.strength = 0.80;
@@ -382,7 +358,7 @@
         minFocus: Number.isFinite(Number(photo.culling.minFocus)) ? Math.max(0, Number(photo.culling.minFocus)) : 0,
       },
       engine: photo.engine,
-      prompt: photo.prompt.trim(),
+      prompt: "",
       strength: Number.isFinite(Number(photo.strength)) ? Math.min(1, Math.max(0.2, Number(photo.strength))) : 0.80,
       allowCrop: Boolean(photo.allowCrop),
       exportTiff: Boolean(photo.exportTiff),
@@ -432,7 +408,6 @@
     });
     el("photo-ai-options-wrap")?.classList.toggle("hidden", photo.engine !== "flux2_local");
 
-    if (el("photo-prompt")) el("photo-prompt").value = photo.prompt;
     if (el("photo-strength")) el("photo-strength").value = String(photo.strength);
     if (el("photo-strength-val")) el("photo-strength-val").textContent = `${Math.round(photo.strength * 100)} %`;
     if (el("photo-allow-crop")) el("photo-allow-crop").checked = photo.allowCrop;
@@ -1053,19 +1028,6 @@
       }
     });
 
-    document.querySelectorAll("[data-photo-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const preset = LOOK_PRESETS[btn.dataset.photoPreset];
-        if (!preset) return;
-        photo.prompt = state.lang === "en" ? preset.en : preset.de;
-        if (el("photo-prompt")) el("photo-prompt").value = photo.prompt;
-        savePrefs();
-      });
-    });
-    el("photo-prompt")?.addEventListener("input", (e) => {
-      photo.prompt = e.target.value;
-      savePrefs();
-    });
     el("photo-strength")?.addEventListener("input", (e) => {
       photo.strength = Number.isFinite(Number(e.target.value)) ? Number(e.target.value) : 0.80;
       if (el("photo-strength-val")) el("photo-strength-val").textContent = `${Math.round(photo.strength * 100)} %`;

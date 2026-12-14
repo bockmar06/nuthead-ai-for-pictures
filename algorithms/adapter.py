@@ -185,16 +185,35 @@ def analyze_for_culling(
     path = Path(entry["path"])
     comp_jpeg = Path(entry["companionJpeg"]) if entry.get("companionJpeg") else None
 
-    if (comp_jpeg and comp_jpeg.is_file()) or path.suffix.lower() in IMAGE_EXTENSIONS:
-        src_img = comp_jpeg if (comp_jpeg and comp_jpeg.is_file()) else path
-        with Image.open(src_img) as im:
+    use_jpg = False
+    rgb = None
+    if path.suffix.lower() in IMAGE_EXTENSIONS:
+        use_jpg = True
+        with Image.open(path) as im:
             rgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+    elif comp_jpeg and comp_jpeg.is_file():
+        with Image.open(comp_jpeg) as im:
+            cand_rgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+        g_j = cv2.cvtColor(cand_rgb, cv2.COLOR_RGB2GRAY)
+        if (
+            float(np.median(g_j)) / 255.0 >= 0.18
+            and float(np.percentile(g_j, 75)) / 255.0 >= 0.30
+            and float(np.percentile(g_j, 95)) / 255.0 >= 0.45
+        ):
+            use_jpg = True
+            rgb = cand_rgb
+
+    if use_jpg and rgb is not None:
         faces = _worker_local.faces.analyze(rgb, camera_jpeg=True)
         h, w = rgb.shape[:2]
         factor = min(1.0, 1200.0 / max(h, w, 1))
         small = cv2.resize(rgb, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
         main = [f for f in faces if f["primary"]]
-        score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+        dom = [f for f in main if f["area"] >= max(x["area"] for x in main) * 0.40] if main else []
+        score_focus = min(
+            ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
+            default=focus(small),
+        )
     else:
         linear16, dec = decode_image_16bit(
             path, half=True, exposure=0.25, gamma=(1, 1), raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
@@ -207,7 +226,11 @@ def analyze_for_culling(
             reduced = cv2.resize(linear, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
             small = tone(reduced, choose_edit(reduced, []))
             main = [f for f in faces if f["primary"]]
-            score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+            dom = [f for f in main if f["area"] >= max(x["area"] for x in main) * 0.40] if main else []
+            score_focus = min(
+                ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
+                default=focus(small),
+            )
         else:
             rgb = np.right_shift(linear16, 8).astype(np.uint8)
             faces = _worker_local.faces.analyze(rgb, camera_jpeg=True)
@@ -215,9 +238,19 @@ def analyze_for_culling(
             factor = min(1.0, 1200.0 / max(h, w, 1))
             small = cv2.resize(rgb, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA)
             main = [f for f in faces if f["primary"]]
-            score_focus = min((f["eye_focus"] if f["eye_focus"] is not None else f["focus"] for f in main), default=focus(small))
+            dom = [f for f in main if f["area"] >= max(x["area"] for x in main) * 0.40] if main else []
+            score_focus = min(
+                ((0.35 * (f["eye_focus"] if f["eye_focus"] is not None else f["focus"]) + 0.65 * f["focus"]) for f in dom),
+                default=focus(small),
+            )
 
-    blink = max((f["blink"] for f in main if f["blink"] is not None), default=0.0)
+    dom_b = [f for f in main if f["area"] >= max(x["area"] for x in main) * 0.45] if main else []
+    blink_faces = [f for f in dom_b if f["blink"] is not None]
+    worst_blink_face = max(blink_faces, key=lambda f: f["blink"]) if blink_faces else None
+    blink = float(worst_blink_face["blink"]) if worst_blink_face is not None else 0.0
+    blink_min = float(worst_blink_face["blink_min"]) if (worst_blink_face and worst_blink_face.get("blink_min") is not None) else None
+    ear_min = float(worst_blink_face["ear_min"]) if (worst_blink_face and worst_blink_face.get("ear_min") is not None) else None
+    look_down = float(worst_blink_face.get("look_down") or 0.0) if worst_blink_face is not None else 0.0
     frontal = float(np.mean([f["frontal"] or 0.0 for f in main])) if main else 0.0
     smile = float(np.mean([f["smile"] or 0.0 for f in main])) if main else 0.0
     sharp_score = score_focus / (score_focus + 0.04)
@@ -238,6 +271,9 @@ def analyze_for_culling(
         main_faces=len(main),
         focus=float(score_focus),
         blink=float(blink),
+        blink_min=blink_min,
+        ear_min=ear_min,
+        look_down=look_down,
         smile=float(smile),
         frontal=float(frontal),
         score=float(score),
@@ -376,7 +412,7 @@ def prepare_and_cull(req: dict[str, Any]):
                 })
 
         sensitivity = str(culling.get("sensitivity", "balanced"))
-        min_focus_map = {"soft": 0.015, "balanced": 0.025, "strict": 0.042}
+        min_focus_map = {"soft": 0.052, "balanced": 0.062, "strict": 0.068}
         raw_min_focus = float(culling.get("minFocus", 0.0) or 0.0)
         # Guard against stale/uncalibrated legacy UI values (> 0.25 would reject almost all real camera photos)
         if raw_min_focus > 0.25:
@@ -386,7 +422,7 @@ def prepare_and_cull(req: dict[str, Any]):
         elif raw_min_focus > 0.0:
             min_focus = raw_min_focus
         else:
-            min_focus = min_focus_map.get(sensitivity, 0.025)
+            min_focus = min_focus_map.get(sensitivity, 0.062)
 
         group_and_select(
             records,

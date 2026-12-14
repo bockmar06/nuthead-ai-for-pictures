@@ -66,6 +66,14 @@ class FacesCPU:
 
     def analyze(self, linear, camera_jpeg=False):
         H, W = linear.shape[:2]
+        if camera_jpeg and max(H, W) > 3600:
+            sc_u = 3600.0 / max(H, W)
+            linear = cv2.resize(
+                linear,
+                (max(1, round(W * sc_u)), max(1, round(H * sc_u))),
+                interpolation=cv2.INTER_AREA,
+            )
+            H, W = linear.shape[:2]
         ratio = min(1.0, 1600.0 / max(H, W, 1))
         w, h = max(1, round(W * ratio)), max(1, round(H * ratio))
         overview = cv2.resize(linear, (w, h), interpolation=cv2.INTER_AREA)
@@ -115,6 +123,9 @@ class FacesCPU:
                 focus=focus(region[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]),
                 eye_focus=None,
                 blink=None,
+                blink_min=None,
+                look_down=None,
+                ear_min=None,
                 smile=None,
                 frontal=None,
                 landmarks=False,
@@ -146,11 +157,19 @@ class FacesCPU:
                 left, right, nose = pts[33], pts[263], pts[1]
                 mid = (left + right) / 2.0
                 frontal = float(np.clip(1.0 - abs(nose[0] - mid[0]) / (abs(right[0] - left[0]) * 0.5 + 1e-6), 0.0, 1.0))
+                ears = []
+                for i0, i1, u0, d0, u1, d1 in ([33, 133, 159, 145, 158, 153], [263, 362, 386, 374, 385, 380]):
+                    hor = float(np.linalg.norm(pts[i0] - pts[i1]))
+                    ver = float(np.linalg.norm(pts[u0] - pts[d0]) + np.linalg.norm(pts[u1] - pts[d1]))
+                    ears.append(ver / (2.0 * hor) if hor >= 1e-4 else 0.30)
                 f.update(
                     landmarks=True,
                     eye_focus=min(eye_scores) if eye_scores else None,
                     eye_boxes=eye_boxes,
                     blink=float(max(blend[9], blend[10])),
+                    blink_min=float(min(blend[9], blend[10])),
+                    look_down=float(max(blend[11], blend[12])),
+                    ear_min=float(min(ears)) if ears else None,
                     smile=float((blend[44] + blend[45]) / 2.0),
                     frontal=frontal,
                 )

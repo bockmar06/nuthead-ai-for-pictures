@@ -110,10 +110,26 @@ def group_and_select(records, group_bursts=True, min_focus=0.0, drop_blinks=True
     msg_alt = "Burst alternative" if en else "Alternative derselben Serie"
 
     def _is_blurry(r):
-        return min_focus > 0.0 and (r.get("focus") or 0.0) < min_focus
+        if min_focus <= 0.0:
+            return False
+        eff_min = min_focus if (r.get("main_faces") or 0) > 0 else (min_focus * 0.45)
+        return (r.get("focus") or 0.0) < eff_min
 
     def _is_blink(r):
-        return drop_blinks and (r.get("main_faces") or 0) > 0 and (r.get("blink") or 0.0) > 0.78
+        if not drop_blinks or (r.get("main_faces") or 0) <= 0:
+            return False
+        bmx = float(r.get("blink") or 0.0)
+        bmn = r.get("blink_min")
+        if bmn is None:
+            return bmx > 0.78
+        bmn_f = float(bmn)
+        emn_f = float(r.get("ear_min") if r.get("ear_min") is not None else 0.25)
+        lkd_f = float(r.get("look_down") or 0.0)
+        return (
+            (bmn_f > 0.45 and emn_f < 0.16 and lkd_f < 0.50)
+            or (bmn_f > 0.76)
+            or (bmx > 0.82 and bmn_f > 0.55 and lkd_f < 0.65)
+        )
 
     if not group_bursts:
         for i, r in enumerate(sorted(records, key=lambda a: (a.get("captured") if a.get("captured") is not None else float("inf"), a["id"]))):

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Nuthead AI for Pictures — Conceptual Algorithmic Whitepaper (Mario Bock)</title>
+  <title>Nuthead AI for Pictures — Algorithmic Architecture & Visual Walkthrough (Mario Bock)</title>
   <style>
     @page {
       size: A4 portrait;
@@ -12,7 +12,7 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
       color: #1e293b;
-      line-height: 1.40;
+      line-height: 1.42;
       font-size: 9.0pt;
       margin: 0;
       padding: 0;
@@ -20,11 +20,11 @@
     }
     .paper-header {
       border-bottom: 2px solid #0f172a;
-      padding-bottom: 9px;
-      margin-bottom: 12px;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
     }
     .paper-kicker {
-      font-size: 8.2pt;
+      font-size: 8.0pt;
       text-transform: uppercase;
       letter-spacing: 0.08em;
       color: #b45309;
@@ -32,13 +32,13 @@
       margin-bottom: 4px;
     }
     h1 {
-      font-size: 15.8pt;
+      font-size: 15.2pt;
       line-height: 1.22;
-      margin: 0 0 7px 0;
+      margin: 0 0 6px 0;
       color: #0f172a;
     }
     .authors {
-      font-size: 9.2pt;
+      font-size: 9.0pt;
       color: #334155;
       margin: 0;
     }
@@ -46,296 +46,247 @@
     .abstract-box {
       background: #f8fafc;
       border-left: 3.5px solid #b45309;
-      padding: 9px 12px;
-      margin: 10px 0 12px 0;
-      font-size: 8.9pt;
+      padding: 8px 11px;
+      margin: 8px 0 10px 0;
+      font-size: 8.7pt;
     }
     .abstract-box h2 {
-      margin: 0 0 4px 0;
-      font-size: 9.8pt;
+      margin: 0 0 3px 0;
+      font-size: 9.6pt;
       border: none;
       padding: 0;
       color: #0f172a;
     }
+    .part-banner {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 5px 10px;
+      font-size: 9.8pt;
+      font-weight: 700;
+      border-radius: 4px;
+      margin: 12px 0 6px 0;
+      page-break-after: avoid;
+    }
     h2 {
-      font-size: 11.4pt;
+      font-size: 11.0pt;
       color: #0f172a;
       border-bottom: 1px solid #cbd5e1;
       padding-bottom: 3px;
-      margin: 15px 0 6px 0;
-      break-after: avoid;
+      margin: 11px 0 6px 0;
       page-break-after: avoid;
     }
     h3 {
-      font-size: 9.8pt;
+      font-size: 9.6pt;
       color: #1e293b;
-      margin: 10px 0 4px 0;
-      break-after: avoid;
+      margin: 8px 0 3px 0;
       page-break-after: avoid;
     }
-    p { margin: 0 0 6.5px 0; text-align: justify; }
-    ul, ol { margin: 4px 0 7px 17px; padding: 0; }
-    li { margin-bottom: 3px; }
+    p { margin: 0 0 6px 0; }
+    ul, ol { margin: 3px 0 6px 18px; padding: 0; }
+    li { margin-bottom: 2.5px; }
     code {
       font-family: "SF Mono", Menlo, monospace;
       font-size: 8.1pt;
       background: #f1f5f9;
-      padding: 1px 3px;
-      border-radius: 2px;
+      padding: 1px 3.5px;
+      border-radius: 3px;
+      color: #0f172a;
     }
-    .eq {
+    .eq-box {
       background: #f8fafc;
       border: 1px solid #e2e8f0;
-      border-radius: 4px;
-      padding: 5.5px 9px;
+      border-radius: 5px;
+      padding: 6px 10px;
       margin: 6px 0;
       font-family: "SF Mono", Menlo, monospace;
-      font-size: 8.3pt;
+      font-size: 8.2pt;
       text-align: center;
       color: #0f172a;
-      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    blockquote {
-      margin: 6px 0;
-      padding: 6.5px 10px;
-      background: #fffbeb;
-      border-left: 3px solid #d97706;
-      font-size: 8.5pt;
-      font-style: italic;
-      color: #334155;
-      break-inside: avoid;
+    figure {
+      margin: 7px 0 9px 0;
+      padding: 6px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      page-break-inside: avoid;
+    }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 3px;
+    }
+    figure.hero-fig img {
+      width: auto;
+      max-width: 100%;
+      max-height: 146mm;
+      margin: 0 auto;
+    }
+    figcaption {
+      font-size: 8.0pt;
+      color: #475569;
+      margin-top: 4px;
+      line-height: 1.32;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin: 7px 0 10px 0;
-      font-size: 7.6pt;
-      break-inside: avoid;
-    }
-    th, td {
-      border-bottom: 1px solid #cbd5e1;
-      padding: 3.5px 4px;
-      text-align: left;
-      vertical-align: top;
+      margin: 7px 0 9px 0;
+      font-size: 8.1pt;
+      page-break-inside: avoid;
     }
     th {
       background: #f1f5f9;
       color: #0f172a;
+      text-align: left;
+      padding: 4.5px 6px;
+      border-bottom: 1.5px solid #94a3b8;
       font-weight: 700;
-      border-top: 1.5px solid #0f172a;
     }
-    tr.mean-row td {
-      font-weight: 700;
-      border-top: 1.5px solid #0f172a;
-      border-bottom: 1.5px solid #0f172a;
-      background: #f8fafc;
+    td {
+      padding: 4px 6px;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
     }
-    figure {
-      margin: 8px 0 11px 0;
-      text-align: center;
-      break-inside: avoid;
+    tr:last-child td { border-bottom: 1.5px solid #94a3b8; }
+    .lic-box {
+      background: #fffbeb;
+      border: 1px solid #f59e0b;
+      border-radius: 5px;
+      padding: 7px 10px;
+      font-size: 8.3pt;
+      margin-top: 8px;
       page-break-inside: avoid;
     }
-    figure img {
-      max-width: 100%;
-      max-height: 212mm;
-      height: auto;
-      border: 1px solid #cbd5e1;
-      border-radius: 4px;
-      display: block;
-      margin: 0 auto;
-    }
-    figcaption {
-      margin-top: 4px;
-      font-size: 8.0pt;
-      color: #475569;
-      text-align: left;
-      line-height: 1.33;
-    }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin: 9px 0 11px 0;
-      break-inside: avoid;
-    }
-    .kpi {
-      border: 1px solid #cbd5e1;
-      border-radius: 5px;
-      padding: 6.5px 8px;
-      background: #f8fafc;
-    }
-    .kpi-val {
-      font-size: 12pt;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .kpi-lbl {
-      font-size: 7.5pt;
-      color: #475569;
-      margin-top: 2px;
-    }
-    .license-box {
-      border: 1px solid #b45309;
-      background: #fffbeb;
-      border-radius: 5px;
-      padding: 8px 11px;
-      margin: 8px 0;
-      font-size: 8.4pt;
-      break-inside: avoid;
-    }
-    .refs { font-size: 8.0pt; color: #334155; }
-    .refs li { margin-bottom: 2px; }
+    .page-break { page-break-before: always; }
   </style>
 </head>
 <body>
+
   <header class="paper-header">
-    <div class="paper-kicker">Technical Whitepaper · Algorithmic Computational Photography (v1.1.0)</div>
-    <h1>Nuthead AI for Pictures: Algorithmic Architecture for Full-Resolution RAW Development via Semantic Color Oracles, Dual 65³ CIE <i>L*a*b*</i> Lattices, and Adaptive Perceptual Guards</h1>
-    <p class="authors"><strong>Mario Bock</strong> — Independent Researcher · <code>github.com/bockmar06/nuthead-ai-for-pictures</code> · Full Suite: <code>bewegtbild-bock.de/nuthead-ai</code> · December 2026</p>
+    <div class="paper-kicker">Technical Whitepaper &amp; Reference Architecture · December 2026</div>
+    <h1>Nuthead AI for Pictures: Full-Resolution RAW Development via Semantic Color Oracles, Decoupled Tone Curves &amp; Dual 65&sup3; CIE L*a*b* LUTs</h1>
+    <p class="authors"><strong>Mario Bock</strong> &mdash; Independent Researcher &middot; Open-Source Repository: <code>https://github.com/bockmar06/nuthead-ai-for-pictures</code></p>
   </header>
 
-  <section class="abstract-box">
+  <div class="abstract-box">
     <h2>Abstract</h2>
-    <p>Diffusion and flow-matching image-editing models exhibit strong semantic visual judgment in exposure recovery, white balance, and contrast phrasing, yet direct generative outputs violate fundamental requirements of photographic RAW development: output resolution is capped (&le;&nbsp;1024&nbsp;px), fine facial identities, eyelashes, brickwork, and bridal textures drift subtly, highlights clip abruptly, and upscaling adds chromatic diffusion noise. Conversely, global parametric tools struggle across mixed sunlit and deeply shaded subjects without manual masking. We present <strong>Nuthead AI for Pictures</strong>, a local open-source algorithmic architecture built on one strict design invariant: <strong>synthetic pixels never leave the statistics estimator</strong>. Instead, a bounded 1024&nbsp;px semantic proxy serves solely as an aesthetic color oracle, while 100% of spatial frequencies stay anchored on the native 16-bit camera sensor array through: (1) <em>Gamut-Spreading Linear Preconditioning</em> that opens compressed sensor clusters before curve/LUT fitting; (2) a <em>Fast Flat-Patch Immerkaer Sensor Noise Gate</em> (~0.1&nbsp;s) executing Pre-LUT denoising only when verified flat-patch sensor noise exceeds 1.0 while sparing clean low-ISO RAWs with zero detail loss; (3) Vision + Guided spatial matting; (4) <em>Shared-Anchored Dual 65³ CIE L*a*b* Residual 3D LUTs</em> regularized with a 40-cluster entropic Sinkhorn Optimal Transport prior, multi-scale Gaussian confidence blending, 2-pass IRLS, 5&times; inner-face weighting, and Bi-Lipschitz monotonicity bounds; and (5) a <em>Luminance-Detail-Gap Skin Gate</em> that suppresses orange overshoot on flatly lit faces while keeping natural skin richness whenever true sensor facial contrast matches the oracle. Across seven personal full-resolution Sony ARW frames (plus burst-culling validation), the pipeline keeps 0% hallucinated geometry, reaches a mean overall color fit of <strong>&Delta;E<sub>76</sub>&nbsp;=&nbsp;3.20</strong> (foreground <strong>3.01</strong>), and cuts &gt;98% highlight clipping by <strong>277&times;</strong> vs. naive RAW (4.152%&nbsp;&rarr;&nbsp;0.015%). We close by extending this keyframe-oracle dual-LUT design cleanly to <strong>Log Video Color Grading</strong>.</p>
-  </section>
-
-  <div class="kpi-grid">
-    <div class="kpi"><div class="kpi-val">0.0% Hallucinated</div><div class="kpi-lbl">100% native 12–61 MP optical sensor geometry preserved</div></div>
-    <div class="kpi"><div class="kpi-val">3.01 FG &Delta;E<sub>76</sub></div><div class="kpi-lbl">Mean subject match (3.20 overall across 7 Sony RAW scenes)</div></div>
-    <div class="kpi"><div class="kpi-val">277&times; Less Clipping</div><div class="kpi-lbl">&gt;98% highlights drop 4.152% (naive) &rarr; 1.115% (AI) &rarr; 0.015%</div></div>
-    <div class="kpi"><div class="kpi-val">0.61–0.72 vs 1.98+</div><div class="kpi-lbl">Clear flat-patch noiseIndex separation gating clean skips</div></div>
+    Generative image-editing models exhibit remarkable judgment on hard photographic lighting—recovering backlit silhouettes, unwinding heavy party color casts, and balancing harsh sun—yet direct generative export destroys photography by capping resolution near 1024 px, drifting geometry, and clipping specular highlights. <strong>Nuthead AI for Pictures</strong> enforces one strict invariant: <em>synthetic pixels never leave the statistics estimator</em>. A bounded 1024 px generative preview serves strictly as a semantic color guide, while 100% of spatial detail stays anchored on the full-resolution (12&ndash;61 MP) 16-bit camera sensor array via mode-adaptive preconditioning, a ~0.1 s flat-patch Immerkaer sensor noise gate, Vision + Fast Guided Filter subject splitting, decoupled monotonic 1D curves, shared-anchored dual 65&sup3; CIE <em>L*a*b*</em> LUTs with a 40-cluster entropic Sinkhorn Optimal Transport prior, and a continuous multi-factor skin restraint gate. Across 10 diverse personal Sony RAW scenes (ISO 100&ndash;12,800), the pipeline achieves mean foreground &Delta;<em>E</em><sub>76</sub> = 3.59, suppresses highlight clipping 282&times; vs. naive RAW (2.824% &rarr; 0.010%), cleanly skips denoising on low-ISO captures, and extends naturally to Log Video Color Grading.
   </div>
 
-  <h2>1. Problem Formulation &amp; Five Failure Modes</h2>
-  <p>Automating full-resolution RAW editing without manual sliders exposes five interacting mathematical bottlenecks that naive pipelines fail to decouple:</p>
-  <ol>
-    <li><strong>Generative Micro-Geometry Drift:</strong> Direct generative image-to-image synthesis alters eyelashes, embroidery, stone mortar, and skin pores while discarding 80–95% of native megapixel resolution when upscaled from 1024&nbsp;px.</li>
-    <li><strong>Cluster Collapse in Naive RAW Inputs:</strong> Unedited linear frames under dim light squeeze almost all pixels inside a tiny gray-brown region around <code>(L*&asymp;30, a*&asymp;2, b*&asymp;5)</code>. Fitting a 3D LUT over an unspread gamut leaves most lattice vertices unobserved, causing contour banding and washed monochrome output.</li>
-    <li><strong>Global LUT Breakdown in Mixed Light:</strong> One global curve or single 3D LUT cannot lift shaded subjects by +2&nbsp;EV without pulling bright sunlit grass, sky, or white bridal lace past clipping or yellow cast.</li>
-    <li><strong>Post-LUT Noise Explosion:</strong> Denoising <em>after</em> steep tonal and chromatic warping encounters stretched, correlated chromatic confetti instead of clean physical sensor noise.</li>
-    <li><strong>Unconditional Skin Restraint Hurting Crisp Portraits:</strong> Flat-lit indoor portraits often receive synthetic cheek highlights from a generative oracle; compensating by capping skin chroma unconditionally washes natural, well-modeled portraits like <code>A7S08235</code> into dull gray.</li>
-  </ol>
-
-  <figure>
-    <img src="figures/fig1_pipeline_architecture.svg" alt="Pipeline Architecture Diagram" />
-    <figcaption><strong>Figure 1.</strong> Two-branch algorithmic decomposition. Every pixel edge flows straight along the upper full-resolution sensor path while tonal curves, Sinkhorn palette transport, and dual 65³ CIE <i>L*a*b*</i> transforms distill semantic intent from the discarded 1024&nbsp;px oracle.</figcaption>
+  <figure class="hero-fig">
+    <img src="figures/fig1_hero_overview.jpg" alt="Hero Overview across four RAW lighting scenarios" />
+    <figcaption><strong>Figure 1. Visual Summary Across Diverse Lighting Conditions.</strong> Left: unmodified camera RAW exposure. Center: non-exported 1024 px AI color &amp; light guide. Right: exported 12&ndash;24 MP full-resolution RAW keeping 100% original optical sensor detail while adopting the guide's exposure, warmth, and contrast.</figcaption>
   </figure>
 
-  <h2>2. Stage 1: Linear 16-Bit RAW Ingest, Culling &amp; Geometry</h2>
-  <p>Frames decode strictly as scene-referred linear 16-bit arrays via Apple <code>CIRAWFilter</code> and <code>rawpy</code>/LibRaw (<code>gamma=(1,1)</code>, camera white balance, zero auto-brightening) before display gamma or early highlight clipping can discard white lace and sky highlight reserves. Desktop camera definitions update solely on explicit user click (with fail-closed Offline blocking). Before editing begins, local screening pairs face-weighted Tenengrad/Laplacian focus scoring against MediaPipe Eye-Aspect-Ratio (EAR) blink detection within &Delta;t&nbsp;&le;&nbsp;6&nbsp;s chronological bursts, while Sony ARW roll/tilt metadata drives lossless horizon straightening.</p>
+  <div class="part-banner">Part I &mdash; Intuitive Overview &amp; Visual Walkthrough</div>
+
+  <h2>1. The Core Idea: Aesthetic Guide vs. Untouched Sensor Pixels</h2>
+  <p>Automating full-resolution RAW grading fails when either pure diffusion or pure global LUTs work alone. Generative models understand faces, windows, and stage ambience semantically, yet lose megapixel sharpness and hallucinate fine detail. Conversely, single global LUTs keep sensor pixels intact, yet fail whenever backlit skies share midtone levels with shaded faces or colored light crushes hues together.</p>
+  <p>Nuthead AI splits the problem into two strictly isolated tracks (Figure 2): a <strong>Supporting Preparation Track</strong> normalizes a small preview and generates a 1024 px color target (discarded after analysis), while the <strong>Core Full-Resolution Transfer Engine</strong> measures only statistical light and color mappings between those spaces and renders directly onto your original 16-bit sensor array.</p>
 
   <figure>
-    <img src="figures/fig8_culling_burst_pair.jpg" alt="Burst Culling Pair Validation" />
-    <figcaption><strong>Figure 8.</strong> Chronological burst ranking (&Delta;t&nbsp;=&nbsp;3.44&nbsp;s) between <code>A7S08235</code> (left: focus&nbsp;0.0884, blink&nbsp;0.2610) and <code>A7S08238</code> (right: focus&nbsp;0.0852, blink&nbsp;0.1856), selecting the crisp open-eye capture cleanly while maintaining strict chronological EXIF order.</figcaption>
+    <img src="figures/fig2_pipeline_concept.svg" alt="Two-track architecture diagram" />
+    <figcaption><strong>Figure 2.</strong> Two-track separation between lightweight preparation / 1024 px non-exported AI color guidance (bottom amber track) and untouched full-resolution sensor rendering (top teal/green track).</figcaption>
   </figure>
 
-  <h2>3. Stage 2: Gamut-Spreading Linear Preconditioning</h2>
-  <p>To prevent 3D lattice domain collapse and prepare an expressive, non-monochromatic anchor identically for both the semantic oracle <code>B<sub>1024</sub></code> and full-resolution sensor base <code>X<sub>base</sub></code>, <code>fit_linear_precondition_params</code> applies four bounded deterministic operators:</p>
-  <div class="eq">e<sub>gain</sub> = clip(min(0.18 / P<sub>50</sub>(Y<sub>0</sub>), max(1.55 / P<sub>98</sub>(Y<sub>0</sub>), 2.8)), 0.72, 15.0) &nbsp;&nbsp;|&nbsp;&nbsp; chroma_boost = clip(18.5 / max(C<sub>50</sub>, 8.0), 1.05, 1.55)</div>
+  <h2>2. Where Brightness Curves Sit: Spatial Split &amp; Night Ambience</h2>
+  <p>Applying a single global tone curve to backlit photos creates an immediate conflict: brightening shaded people blows out clouds and windows behind them. Instead, Vision subject/person segmentation refined by an RGB Fast Guided Filter separates foreground subjects from background regions so each receives its own smooth monotonic 1D lightness curve (Figure 3).</p>
+  <p>When more than 55% of linear sensor pixels lie in deep shadow (<code>dark_frac &gt; 0.55</code>, e.g., outdoor night string lights or dark concerts), preconditioning switches automatically to <code>dark_mood</code>: exposure and white balance anchor exclusively to faces or bright salient elements instead of empty black areas, keeping night skies and dark curtains authentically black near <em>L*</em> = 0.</p>
+
+  <figure>
+    <img src="figures/fig3_spatial_split_and_curves.jpg" alt="Spatial Split and Decoupled 1D Curves" />
+    <figcaption><strong>Figure 3. Foreground vs. Background Curves.</strong> Top (<code>A7309525</code>) and middle (<code>IMG09286</code>): foreground curves lift shaded portraits cleanly while background curves hold overcast skies and bright windows in check. Bottom (<code>LuM201282</code>, faces pixelated for privacy): <code>dark_mood</code> preserves deep nocturnal skies near <em>L*</em> &rarr; 0 while warming the foreground celebration.</figcaption>
+  </figure>
+
+  <h2>3. How Colors Transfer: Gamut Spreading &amp; Dual 65&sup3; 3D LUTs</h2>
+  <p>Under intense colored stage light or severe underexposure (such as <code>A7403803</code> at ISO 5000 magenta party lighting), raw sensor hues collapse into one tight chromatic cluster. Any 3D LUT fitted directly on that collapsed cluster sees too few populated color-wheel corners. Lightweight preconditioning solves this up front—unwinding heavy monochromatic illuminant casts and fanning midtone chroma <em>identically</em> for both the AI preview and the full-res anchor (Figure 4, top row).</p>
+  <p>Paired foreground and background 65&sup3; CIE <em>L*a*b*</em> LUTs—both anchored toward a shared scene prior so mask borders never show halos—then transfer subtle hue shifts without warm foreground skin bleeding into cool outdoor lawns (<code>A7309392</code>: foreground &Delta;<em>E</em> drops from 7.31 to 4.72), while retaining crisp 24 MP eyelash, beard, and glasses detail lost in the 1024 px AI guide.</p>
+
+  <figure>
+    <img src="figures/fig4_color_transfer_and_3dlut.jpg" alt="Color Wheel Spreading and Dual 65^3 3D LUT Comparison" />
+    <figcaption><strong>Figure 4. Color Domain Shift &amp; Optical Detail Preservation.</strong> Top: unwinding extreme magenta stage light into an evenly populated <em>a*b*</em> domain before dual 3D LUT fitting (faces pixelated). Bottom: dual shared-anchored lattices stop FG/BG color bleed while 1:1 native crops confirm zero AI softening.</figcaption>
+  </figure>
+
+  <h2>4. Adaptive Guards &amp; Supporting Noise / Culling Stages</h2>
   <ul>
-    <li><strong>Rational Highlight-Safe Linear Push:</strong> Signals above linear threshold <code>knee=0.65</code> compress monotonically along a smooth shoulder while holding saturated hues intact (<code>w<sub>desat</sub>=0.60</code>), enabling up to <code>12.11&times;</code> shadow lifting without highlight blowout.</li>
-    <li><strong>Monochromatic Cast-Gated White Balance:</strong> Diffuse WB gains <code>(0.50*med + 0.50*hi<sub>65</sub>)</code> engage strictly proportionally to hue-angle concentration <code>mono_r0 &isin; [0.45, 0.80]</code>, unwinding heavy single-illuminant casts while leaving naturally colorful outdoor scenes untouched.</li>
-    <li><strong>Shadow Log-Lift &amp; Chroma Dispersion:</strong> Midtone lightness below <code>L*=52</code> opens cleanly and midtone chroma fans outward (protected cleanly above <code>L*&gt;72</code> and below <code>L*&lt;22</code>), expanding <code>C<sub>95</sub></code> dispersion across flat RAWs (<code>16.91&rarr;26.80</code> on <code>A7S08235</code>, <code>17.84&rarr;28.58</code> on <code>IMG08424</code>, <code>20.61&rarr;30.78</code> on <code>A7309525</code>).</li>
+    <li><strong>Continuous Skin Calibration &amp; Highlight Shoulder (Figure 5):</strong> Fixed skin-desaturation clamps ruin lively, already well-lit portraits (<code>A7S08235</code>: face &Delta;<em>E</em> degraded to 7.27). Our continuous multi-factor skin gate measures contrast disparity, high-frequency micro-detail, face size, surround separation, and LUT push—sparing crisp portraits (<code>calm_w = 0.020</code>, &Delta;<em>E</em> = 3.56) while restraining overly orange flatly lit scenes (<code>0.185&ndash;0.689</code>). A pure-luminance <code>tanh</code> shoulder above <em>L*</em> = 89 rescues bright sunlit cake frosting and white dresses.</li>
+    <li><strong>Fast Native Sensor Noise Gate (~0.1 s, Figure 6):</strong> Denoising must run <em>before</em> nonlinear curves amplify shadow grain, yet unconditionally denoising ISO 100 files smears fine masonry. An Immerkaer flat-patch noise check skips clean ISO 100&ndash;640 RAWs cleanly (<code>skipped_clean</code>, <code>0.611&ndash;0.716</code>) and routes genuinely noisy files (<code>1.936&ndash;8.446</code>, up to ISO 12,800) through Pre-LUT SCUNet denoising.</li>
+    <li><strong>Unified Scale &amp; Multi-Cue Culling (Figure 7):</strong> Camera companion JPEGs are standardized to &le;3600 px, dark JPEGs fall back to half-res RAW, dominant portraits use eye-weighted focus (<code>0.35 * eye + 0.65 * face</code>), and look-down-safe blink rules drop closed eyes without losing candid downward portraits.</li>
   </ul>
 
   <figure>
-    <img src="figures/fig2_stage_walkthrough_portrait.jpg" alt="8-Panel Portrait Walkthrough A7S08235" />
-    <figcaption><strong>Figure 2.</strong> Complete 8-stage anatomy on studio portrait <code>A7S08235</code> (ISO&nbsp;1600): <strong>(1)</strong> 16-bit linear RAW origin; <strong>(2)</strong> flat naive gamma RAW; <strong>(3)</strong> gamut-spread anchor sent to oracle; <strong>(4)</strong> 1024&nbsp;px neural oracle (<code>C<sub>face</sub>=25.7</code>); <strong>(5)</strong> Vision+Guided foreground matte; <strong>(6)</strong> pre-calibration dual 65³ LUT output; <strong>(7)</strong> prior v1.0.0 unconditional restraint washing skin gray (<code>C=20.6, &Delta;E=7.27</code>); <strong>(8)</strong> v1.1.0 Detail-Gap Skin Gate preserving crisp lively flesh tones (<code>calm_w=0.053, C=24.6, &Delta;E=3.56</code>).</figcaption>
+    <img src="figures/fig5_skin_calibration_and_highlights.jpg" alt="Continuous Skin Gate and Highlight Shoulder" />
+    <figcaption><strong>Figure 5. Perceptual Safety Guards.</strong> Top: fixed skin clamp washes out natural contrast (<code>dE = 7.27</code>) whereas continuous gating adapts smoothly across lighting conditions (<code>0.020</code> to <code>0.589</code>). Bottom: matched 1:1 highlight crops on harsh sun (<code>A7309377</code>) showing 10.8% &rarr; 0.013% clipping reduction.</figcaption>
   </figure>
-
-  <h2>4. Stage 3: Fast Flat-Patch Sensor Noise Gate &amp; Pre-LUT Denoising</h2>
-  <p>Denoising must execute directly on the preconditioned full-resolution base <em>before</em> curves or 3D LUTs deform sensor noise covariance. However, relying purely on EXIF ISO still over-smooths clean low-ISO captures receiving highlight-balancing exposure pushes. Instead, <code>measure_sensor_noise</code> samples a 3&times;3 grid of native 192&times;192 patches (~0.1&nbsp;s), masks genuinely textureless surfaces using the 25th percentile of blurred Sobel gradient magnitude over midtones (<code>4&lt;L*&lt;92</code>), and applies <strong>Immerkaer's zero-mean 3&times;3 Laplacian estimator</strong> across global and shadow flat patches:</p>
-  <div class="eq">&sigma;<sub>MAD</sub> = 0.0888 &middot; median(|I &ast; K<sub>Imm</sub>|<sub>flat</sub>) &nbsp;&nbsp;&rarr;&nbsp;&nbsp; noiseIndex = max(&sigma;<sub>flat,L</sub>/0.30, &sigma;<sub>flat,C</sub>/0.60, &sigma;<sub>shad,L</sub>/0.45, &sigma;<sub>shad,C</sub>/0.90)</div>
-  <p>Only frames crossing <code>noiseIndex &ge; 1.0</code> invoke SCUNet denoising (scaled continuously over effective ISO inside <code>&alpha; &isin; [0.55, 0.90]</code>, <code>&tau;<sub>keep</sub>=0.22</code>); clean captures score below <code>0.72</code> and exit untouched (<code>skipped_clean</code>).</p>
 
   <figure>
-    <img src="figures/fig7_denoise_gate_and_crops.jpg" alt="1:1 Noise Gate Crops" />
-    <figcaption><strong>Figure 7.</strong> 1:1 crop inspection validating Stage 3 &amp; Stage 6. Top two rows (<code>A7S08235</code> <code>nIdx=1.977</code>, <code>DSC06724</code> <code>nIdx=2.283</code>): Pre-LUT SCUNet + calibrated luma grain avoids upscaled oracle chrominance speckle. Bottom row (<code>KEF07129</code> <code>nIdx=0.684</code>): clean low-ISO masonry bypasses denoising completely (<code>skipped_clean</code>), keeping 100% razor-sharp slate &amp; mortar detail.</figcaption>
+    <img src="figures/fig6_pre_lut_denoise_gate.jpg" alt="Pre-LUT Noise Gate on Clean ISO 100 vs High-ISO 12800" />
+    <figcaption><strong>Figure 6. Sensor Noise Gate.</strong> Top: clean ISO 100 castle slate bypasses denoising completely (<code>skipped_clean</code>, <code>nIdx = 0.684</code>). Bottom: ISO 12,800 courtyard capture (all people pixelated) cleaned before LUT curves amplify shadow color noise (<code>nIdx = 8.446</code>).</figcaption>
   </figure>
 
-  <h2>5. Stage 4 &amp; Stage 5: Semantic Color Oracle &amp; Shared-Anchored Dual 65³ LUTs</h2>
-  <p>The spread 1024&nbsp;px proxy undergoes a neutral photographic generative edit (<code>init_strength=0.60, cfg=1.0</code>) prompting <code>~70%</code> facial luminance and balanced whites with zero scene-specific object tokens. Ablation between 768&nbsp;px and 1024&nbsp;px on <code>A7309392</code> confirmed that 768&nbsp;px leaves small shaded musician faces under-lifted (<code>L<sub>50</sub>=46.72</code> vs. <code>53.79</code> at 1024&nbsp;px).</p>
-  <p>Next, <code>rgb_matting.py</code> fuses instance segmentation + zoomed per-person refinement smoothed via 3-channel Fast Guided Filter (<code>r=16, eps=0.0012</code>) into soft matte <code>M<sub>fg</sub></code>. Decoupled monotone 13-quantile curves (highlight-faded above <code>L*&gt;72–74</code>, shadow-toe slope <code>&ge;0.20</code>) pre-align foreground and background exposure before solving three coupled <code>65³</code> residual CIE <i>L*a*b*</i> lattices:</p>
-  <div class="eq">c<sub>ij</sub> = (&Delta;L*/1.35)² + (&Delta;a*)² + (&Delta;b*)² &nbsp;|&nbsp; K<sub>ij</sub> = exp(&minus;c<sub>ij</sub>/210.0) &nbsp;|&nbsp; w<sup>IRLS</sup><sub>i</sub> = w<sub>i</sub> &middot; min(1, 8.5 / max(||&Delta;e<sub>ab</sub>|| + 0.5|&Delta;e<sub>L</sub>|, 1))</div>
+  <figure>
+    <img src="figures/fig7_culling_and_benchmark.jpg" alt="Burst Culling Pair and 10-Scene Benchmark Table" />
+    <figcaption><strong>Figure 7. Automated Culling &amp; Multi-Scene Summary.</strong> Unified 3600 px culling ranks burst frames accurately (22/22 test separation), and the 10-scene personal Sony RAW benchmark confirms consistently low color error and near-zero highlight clipping.</figcaption>
+  </figure>
+
+  <div class="part-banner page-break">Part II &mdash; Structured Algorithmic &amp; Mathematical Specification</div>
+
+  <h2>5. Stage-by-Stage Mathematical Pipeline</h2>
+
+  <h3>5.1 Supporting Preparation: Linear 16-Bit Decode &amp; Mode-Adaptive Preconditioning</h3>
+  <p>Linear 16-bit sensor data <code>x_lin &isin; [0, 1]^(H&times;W&times;3)</code> is decoded via Apple <code>CIRAWFilter</code> and <code>rawpy</code> (<code>gamma=(1,1)</code>). Luminance <code>Y = 0.2126 R + 0.7152 G + 0.0722 B</code> determines darkness fraction <code>dark_frac = mean(Y &lt; 0.015)</code>:</p>
   <ul>
-    <li><strong>40-Cluster Sinkhorn OT Prior + 3-Scale Confidence Blend:</strong> Fills unobserved gamut cells cleanly without color holes via fine <code>&sigma;=(1.5,1.25,1.25)</code>, medium <code>(2.6,2.8,2.8)</code>, and coarse <code>(4.2,4.2,4.2)</code> kernels.</li>
-    <li><strong>Shared Anchor + 5&times; Inner-Face Weight:</strong> Foreground (<code>l<sub>w</sub>=0.68</code>, <code>5&times;</code> skin importance) and background (<code>l<sub>w</sub>=0.26</code>) both anchor toward a 50/50 shared scene LUT, removing matte halos along veils while cutting FG <code>&Delta;E</code> by <code>&minus;41.0%</code> (<code>A7309392</code>) and <code>&minus;71.8%</code> (<code>A7309525</code>).</li>
-    <li><strong>Bi-Lipschitz &amp; Shadow Cast Guards:</strong> Clamping column differences to <code>[0.45, 1.65]&Delta;<sub>step</sub></code> blocks ceiling banding, while shadow locks shield warm skin (<code>a*&ge;2.5, b*&ge;1.5</code>) against cool background cast bleed.</li>
+    <li><strong><code>normal</code> (<code>dark_frac &le; 0.55</code>):</strong> Exposure gain <code>g_e = clip(min(0.18 / Y50, max(1.55 / Y98, 2.8)), 0.72, 15.0)</code> maps linear values through a hue-preserving rational highlight shoulder (<code>knee=0.36, room=0.61</code>). Single-illuminant casts unwind proportionally to hue-angle concentration <code>mono_r0</code>, midtones lift toward <em>L*</em> = 52, and midtone chroma fans via <code>chroma_boost = clip(18.5 / max(C50, 8.0), 1.05, 1.55)</code> with highlight negative-<em>b*</em> suppression above <em>L*</em> = 70.</li>
+    <li><strong><code>dark_mood</code> (<code>dark_frac &gt; 0.55</code>):</strong> Subject exposure anchors exclusively to YuNet faces (<code>0.15 / Y_face</code>) or bright salient regions (<code>0.12 / Y_POI</code>, capped at <code>12.0</code>), attenuates WB strength (<code>0.75 * wb_s</code>), dampens shadow lifting by <code>dark_keep</code>, and gates both shadow lifting and chroma expansion smoothly above <em>L*</em> = 10 to preserve true dark ambience.</li>
   </ul>
 
-  <figure>
-    <img src="figures/fig3_stage_walkthrough_wedding.jpg" alt="Dual-Zone Wedding Ablation" />
-    <figcaption><strong>Figure 3.</strong> Mixed-light wedding scenes comparing Single Global 65³ LUT (Panel 5) against Dual Shared-Anchored FG/BG 65³ LUT (Panel 6). Top row (<code>A7309392</code>): cuts foreground error <code>7.31&rarr;4.31 &Delta;E</code> and reduces highlight clipping 6.2&times; (<code>0.534%&rarr;0.086%</code>). Bottom row (<code>A7309525</code>): cuts foreground error <code>6.70&rarr;1.89 &Delta;E</code> across sheer lace and foliage with clean skip.</figcaption>
-  </figure>
+  <h3>5.2 Fast Flat-Patch Immerkaer Sensor Noise Gate (~0.1 s)</h3>
+  <p><code>measure_sensor_noise</code> evaluates a 3&times;3 grid of 192&times;192 native crops isolated to textureless regions (bottom quartile of blurred Sobel gradient magnitude inside <code>4 &lt; L* &lt; 92</code>) and computes Immerkaer&rsquo;s 3&times;3 zero-mean noise MAD across both flat areas and deep shadows (<code>4 &lt; L* &lt; 28</code>):</p>
+  <div class="eq-box">noiseIndex = max( &sigma;<sub>flat,L</sub> / 0.30 , &sigma;<sub>flat,C</sub> / 0.60 , &sigma;<sub>shad,L</sub> / 0.45 , &sigma;<sub>shad,C</sub> / 0.90 )</div>
+  <p>Images with <code>noiseIndex &lt; 1.0</code> (and EXIF ISO &lt; 2500) bypass denoising cleanly (<code>skipped_clean</code>, zero softening, <code>grainSigma = 0</code>). Noisy captures trigger Pre-LUT neural denoising (CoreML SCUNet FP16 with 22% monochrome high-pass texture preservation, or OpenCV pre-LUT Lab NLM fallback) <em>before</em> steep tone curves bend noise variance.</p>
 
-  <figure>
-    <img src="figures/fig4_stage_walkthrough_sunlight.jpg" alt="Sunlit, Veil, and APS-C Walkthroughs" />
-    <figcaption><strong>Figure 4.</strong> Stage progression across severe highlight clip recovery (<code>A7309377</code>: 10.762% naive &rarr; 0.013% final), delicate bridal veil (<code>IMG08424</code>: <code>skipped_clean</code>, FG &Delta;E=3.23), and 12.11&times; pushed APS-C backlit portrait (<code>DSC06724</code>: FG &Delta;E=2.92, 0.000% clip).</figcaption>
-  </figure>
+  <h3>5.3 Scene-Adaptive Semantic Color Oracle (1024 px)</h3>
+  <p>The preconditioned 1024 px preview is edited locally (<code>init_strength = 0.60</code>, <code>cfg = 1.0</code>, <code>6</code> steps). Normal scenes use <code>BASE_QUALITY_PROMPT</code> (even neutral contrast, faces near ~70% luminance, clean white balance); scenes flagged <code>dark_mood</code> automatically select <code>DARK_SCENE_QUALITY_PROMPT</code> to light subjects without brightening black skies or curtains into washed gray. SIFT + RANSAC affine registration recovers subtle crop alignment when enabled.</p>
 
-  <figure>
-    <img src="figures/fig5_landscape_zero_person.jpg" alt="Zero-Person Landscape" />
-    <figcaption><strong>Figure 5.</strong> Graceful degradation on zero-person architecture (<code>KEF07129</code>, M<sub>fg</sub>&equiv;0): clean bypass yields sharp 24&nbsp;MP stonework at &Delta;E<sub>76</sub>&nbsp;=&nbsp;2.21 with zero synthetic texture.</figcaption>
-  </figure>
+  <h3>5.4 Core Transfer: Guided Matting, Decoupled 1D Curves &amp; Dual 65&sup3; Solver</h3>
+  <p>Apple Vision subject/person masks (plus zoomed per-person refinement) pass through a pure-OpenCV 3-channel Fast Guided Filter (<code>r=16, &epsilon;=0.0012</code>) producing <code>M_fg &isin; [0, 1]</code>. After physical linear-light foreground EV alignment, separate 13-quantile monotonic 1D lightness curves <code>C_fg</code> and <code>C_bg</code> match brightness independently with highlight fades above <em>L*</em> = 72 and background toe slopes &ge; 0.20.</p>
+  <p>Three coupled <code>65&times;65&times;65</code> CIE <em>L*a*b*</em> residual lattices (<code>lut_shared</code>, <code>lut_fg</code>, <code>lut_bg</code>) are solved via <code>lut3d.py</code>: a 40-cluster weighted K-means + entropic Sinkhorn Optimal Transport prior populates unobserved grid corners using squared Mahalanobis cost (<code>(&Delta;L*/1.35)&sup2; + &Delta;a*&sup2; + &Delta;b*&sup2;</code>, bandwidth 210.0), followed by 3-scale Gaussian confidence blending, 2-pass Huber IRLS, 5&times; inner-face sample weighting, warm-skin shadow protection, and Bi-Lipschitz monotonicity bounds <code>[0.45, 1.65]&Delta;<sub>step</sub></code>. Anchoring foreground and background lattices to <code>lut_shared</code> via vertex support prevents halos across soft edges.</p>
 
-  <h2>6. Stage 6: Luminance-Detail-Gap Skin Gate, Highlights &amp; Micro-Grain</h2>
-  <p>Why do some faces turn overly orange after neural-reference LUT transfer while others look balanced? When real faces are flatly lit, the generative oracle invents bright specular cheek highlights. Compressing those missing highlights pulls real skin deeper into the oracle's darker saturated midtones. Conversely, on crisp portraits where true sensor luminance span and micro-detail already match the oracle, downward skin clamping washes skin pale.</p>
-  <div class="eq">span_gap = clip((0.90 &minus; &Delta;L<sub>src</sub>/&Delta;L<sub>dst</sub>)/0.28, 0, 1) &nbsp;|&nbsp; calm_w = s &middot; clip(0.45&middot;span_gap + 0.55&middot;detail_gap + 0.35&middot;chroma_ex, 0, 1)</div>
-  <p>Computing <code>calm_w</code> individually per detected face leaves crisp portraits practically untouched (<code>A7S08235</code> <code>calm_w=0.053</code>, restoring face chroma <code>20.6&rarr;24.6</code> vs. oracle <code>25.7</code>; <code>A7309377</code> <code>0.0</code>; <code>DSC06724</code> <code>0.0</code>), while activating cleanly whenever flat lighting causes overshoot (<code>A7309525</code> <code>0.647</code>; <code>IMG08424</code> <code>0.589</code>; flat indoor checks <code>0.70–0.80</code>). Pure-luminance highlight shoulders bring clipping down to <code>0.015%</code>, and micro-grain injects only when Stage 3 executed.</p>
+  <h3>5.5 Continuous Multi-Factor Skin Gate &amp; Highlight Shoulder</h3>
+  <p>For each detected inner face region, <code>_face_skin_calm_weight</code> multiplies four continuous factors—facial luminance-detail disparity (<code>dyn_gap</code> across 10&ndash;90% span, highlight headroom, and 3 px detail ratio), chromatic excess (<code>sat_over</code>, <code>mod_sat</code>), contextual surround separation (<code>sep_factor &isin; [0.85, 1.15]</code>), face size (<code>size_factor &isin; [0.65, 1.0]</code>), and LUT chroma push (<code>push_factor &isin; [0.85, 1.15]</code>)—giving smooth calibration strength in <code>[0, 0.95]</code>. Finally, high-chroma orange limiting (<em>C</em> &gt; 43), a pure-luminance <code>tanh</code> shoulder (<code>knee=89.0, room=9.8</code>), and noise-gated monochrome grain complete full-resolution tiled rendering.</p>
 
-  <figure>
-    <img src="figures/fig6_skin_detail_gap_ab.jpg" alt="Skin Detail-Gap A/B Comparison" />
-    <figcaption><strong>Figure 6.</strong> Four-portrait A/B proof contrasting AI Oracle (left), prior v1.0.0 unconditional damping (middle), and v1.1.0 Detail-Gap Skin Gate (right). Note how <code>A7S08235</code> immediately regains vibrant natural warmth (<code>dE: 7.27&rarr;3.56</code>) while overcast/flat profiles stay smoothly controlled.</figcaption>
-  </figure>
+  <h3>5.6 Automated Culling &amp; Multi-Cue Blink Rules</h3>
+  <ul>
+    <li><strong>Unified Pitch &amp; Dark-JPEG Bypass:</strong> Companion JPEGs are resized to &le;3600 px; dark JPEGs (median &lt; 0.18, P75 &lt; 0.30, or P95 &lt; 0.45) fall back automatically to half-res 16-bit RAW.</li>
+    <li><strong>Dominant Focus Score:</strong> Faces &ge; 40% of largest face area evaluate <code>0.35 * eye_focus + 0.65 * face_focus</code> against thresholds <code>0.052 / 0.062 / 0.068</code>; no-face frames scale by <code>0.45&times;</code>.</li>
+    <li><strong>Look-Down-Safe Blink Rule:</strong> Evaluates dominant face <code>blink_min</code>, <code>blink_max</code>, geometric landmark <code>ear_min</code>, and <code>look_down</code> blendshape so genuine blinks drop while valid downward gazes pass cleanly.</li>
+  </ul>
 
-  <h2>7. Parameter Justification &amp; Quantitative Evaluation</h2>
+  <h2>6. Parameter &amp; Bound Summary</h2>
   <table>
     <thead>
-      <tr><th>Parameter / Constant</th><th>Bound / Value</th><th>Algorithmic Role &amp; Prevented Failure Mode</th></tr>
+      <tr><th>Component</th><th>Parameter / Formula</th><th>Verified Justification</th></tr>
     </thead>
     <tbody>
-      <tr><td>Linear Gain <code>e<sub>gain</sub></code> / Spread <code>chroma_boost</code></td><td><code>[0.72, 15.0]</code> / <code>[1.05, 1.55]</code></td><td>Expands compressed underexposed clusters before oracle &amp; 3D LUT domain fitting without highlight blowout (<code>knee=0.65</code>).</td></tr>
-      <tr><td>Mono-Cast WB Gate <code>wb_s</code></td><td><code>[0.0, 0.80]</code></td><td>Scales diffuse WB linearly by hue-angle concentration <code>mono_r0</code> so natural colorful scenes keep sky/foliage separation.</td></tr>
-      <tr><td>Flat-Patch <code>noiseIndex</code> Threshold</td><td><code>&ge; 1.0</code></td><td>Immerkaer 3&times;3 Laplacian over p25 Sobel patches spares clean low-ISO RAW detail (0.61–0.72 skipped) while denoising noisy shadow pushes (1.98+).</td></tr>
-      <tr><td>Guided Filter &amp; Shared <code>65³</code> Topology</td><td><code>r=16, &epsilon;=0.0012</code>, <code>K=40</code> OT</td><td>Separates backlit subjects/veils cleanly without halos; 40-cluster Sinkhorn OT + 2-pass IRLS + 5&times; face weighting + Bi-Lipschitz slope <code>[0.45, 1.65]</code>.</td></tr>
-      <tr><td>Detail-Gap Skin Gate <code>calm_w</code></td><td><code>s &middot; [0.0, 1.0]</code></td><td>Prevents flat-face orange buildup when oracle adds synthetic cheek contrast, while leaving crisp well-modeled portraits untouched (<code>A7S08235</code> <code>0.053</code>).</td></tr>
-    </tbody>
-  </table>
-  <table>
-    <thead>
-      <tr><th>Sample ID</th><th>Camera</th><th>ISO (Gain)</th><th>Noise Gate (<code>nIdx</code> / Mode)</th><th><code>calm_w</code></th><th>Face &Delta;E (Old&rarr;New)</th><th>All &Delta;E</th><th>FG &Delta;E</th><th>&gt;98% Clip (Naive &rarr; AI &rarr; Final)</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>A7S08235</code></td><td>ILCE-7SM3</td><td>1600 (4.99&times;)</td><td>1.977 / <code>coreml</code> (&sigma;=0.467)</td><td><strong>0.053</strong></td><td>7.27 &rarr; <strong>3.56</strong></td><td>2.54</td><td>2.58</td><td>0.203% &rarr; 0.175% &rarr; <strong>0.000%</strong></td></tr>
-      <tr><td><code>DSC06724</code></td><td>ILCE-6500</td><td>640 (12.11&times;)</td><td>2.283 / <code>coreml</code> (&sigma;=0.281)</td><td><strong>0.000</strong></td><td>3.50 &rarr; <strong>2.36</strong></td><td>3.59</td><td>2.92</td><td>4.273% &rarr; 0.000% &rarr; <strong>0.000%</strong></td></tr>
-      <tr><td><code>KEF07129</code></td><td>ILCE-7M3</td><td>100 (2.29&times;)</td><td>0.684 / <code>skipped_clean</code> (&sigma;=0)</td><td>&mdash;</td><td>&mdash;</td><td>2.21</td><td>&mdash;</td><td>0.000% &rarr; 0.000% &rarr; <strong>0.001%</strong></td></tr>
-      <tr><td><code>A7309525</code></td><td>ILCE-7M3</td><td>125 (7.32&times;)</td><td>0.716 / <code>skipped_clean</code> (&sigma;=0)</td><td><strong>0.647</strong></td><td>9.88 &rarr; <strong>7.75</strong></td><td>2.97</td><td>1.89</td><td>7.077% &rarr; 0.018% &rarr; <strong>0.002%</strong></td></tr>
-      <tr><td><code>A7309392</code></td><td>ILCE-7M3</td><td>1000 (9.48&times;)</td><td>2.046 / <code>coreml</code> (&sigma;=0.415)</td><td><strong>0.000</strong></td><td>5.97 &rarr; <strong>3.68</strong></td><td>5.49</td><td>4.31</td><td>6.738% &rarr; 5.419% &rarr; <strong>0.086%</strong></td></tr>
-      <tr><td><code>A7309377</code></td><td>ILCE-7M3</td><td>100 (8.33&times;)</td><td>0.611 / <code>skipped_clean</code> (&sigma;=0)</td><td><strong>0.000</strong></td><td>4.82 &rarr; 5.22</td><td>2.89</td><td>3.11</td><td>10.762% &rarr; 2.180% &rarr; <strong>0.013%</strong></td></tr>
-      <tr><td><code>IMG08424</code></td><td>ILCE-7SM3</td><td>640 (7.57&times;)</td><td>0.703 / <code>skipped_clean</code> (&sigma;=0)</td><td><strong>0.589</strong></td><td>5.89 &rarr; <strong>5.39</strong></td><td>2.68</td><td>3.23</td><td>0.012% &rarr; 0.011% &rarr; <strong>0.002%</strong></td></tr>
-      <tr class="mean-row"><td>Mean (n=7)</td><td>&mdash;</td><td>7.44&times; avg</td><td>4 Skipped / 3 Denoised</td><td>&mdash;</td><td>6.22 &rarr; 4.66</td><td>3.20</td><td>3.01</td><td>4.152% &rarr; 1.115% &rarr; 0.015%</td></tr>
+      <tr><td>Dark Mode Gate</td><td><code>dark_frac &gt; 0.55</code> (<code>Y &lt; 0.015</code>), max gain <code>12.0</code></td><td>Anchors nocturnal/stage exposure to subjects; keeps skies/curtains dark.</td></tr>
+      <tr><td>Immerkaer Gate</td><td><code>3&times;3</code> grid, 192 px, p25 Sobel mask, thr <code>1.0</code></td><td>Separates clean ISO 100&ndash;640 (<code>0.61&ndash;0.72</code>) from noisy pushed RAWs (<code>1.94&ndash;8.45</code>).</td></tr>
+      <tr><td>Oracle Resolution</td><td><code>1024 px</code> max edge, <code>init_strength = 0.60</code></td><td>Retains small faces &amp; contrast balance without altering layout.</td></tr>
+      <tr><td>Guided Matting</td><td><code>r = 16</code>, <code>&epsilon; = 0.0012</code> (3-channel RGB)</td><td>Locks foreground/background boundaries cleanly to fine hair &amp; clothing edges.</td></tr>
+      <tr><td>Dual 65&sup3; LUTs</td><td>40 Sinkhorn clusters, <code>[0.45, 1.65]&Delta;</code> bounds</td><td>Smoothly bridges sparse color-wheel gaps without gradient inversions.</td></tr>
+      <tr><td>Skin Gate</td><td>Continuous <code>calm_w &isin; [0, 0.95]</code></td><td>Spares crisp portraits (<code>0.020</code>) while calming flat warm oversaturation (<code>0.32&ndash;0.69</code>).</td></tr>
+      <tr><td>Highlight Shoulder</td><td><code>L* &gt; 89</code> pure-<em>L*</em> <code>tanh</code> compression</td><td>Cuts <code>&gt;98%</code> clipping 282&times; vs. naive RAW (<code>2.824% &rarr; 0.010%</code>).</td></tr>
     </tbody>
   </table>
 
-  <figure>
-    <img src="figures/fig9_algorithmic_metrics.svg" alt="Quantitative Algorithmic Charts" />
-    <figcaption><strong>Figure 9.</strong> Algorithmic benchmark metrics: <strong>(A)</strong> Preconditioning C<sub>95</sub> gamut expansion; <strong>(B)</strong> Global vs. Dual 65³ foreground error; <strong>(C)</strong> &gt;98% highlight clipping suppression; <strong>(D)</strong> Clean 3&times; margin around the <code>noiseIndex=1.00</code> sensor gate.</figcaption>
-  </figure>
+  <h2>7. Honest Limitations &amp; Outlook: Log Video Color Grading</h2>
+  <p>Highly localized generative painting cannot replicate identically through two smooth 3D LUTs—by design, preserving strict optical geometry fidelity over hallucinated pixels. To generalize this engine cleanly to <strong>Log Video Color Grading</strong> (Sony S-Log3, Apple Log, ARRI LogC3/C4): (1) replace RAW demosaicing with exact logarithmic inverse OETFs; (2) evaluate the semantic color oracle on only 1&ndash;3 keyframes per editorial cut instead of every video frame, eliminating temporal flicker; and (3) export the resulting shared-anchored 65&sup3; lattices as standard <code>.cube</code> LUTs aligned across multi-camera angles via Sinkhorn OT.</p>
 
-  <h2>8. Limitations &amp; Outlook: Log Video Color Grading</h2>
-  <p>Two genuine algorithmic boundaries remain: pure coordinate 3D LUTs cannot synthesize missing directional lighting beams (zero non-local relighting), and monochromatic narrow-band RGB LED washes create chromatic LUT ambiguities unless objects sit in distinct matte regions. However, extending this architecture to <strong>10/12-bit Log Cinema Video</strong> (Sony S-Log3, Apple Log, ARRI LogC3/C4) is direct: replacing RAW demosaicing with exact inverse camera log OETFs allows running the semantic oracle on just <strong>1&ndash;3 representative keyframes per shot</strong>, stabilizing multi-angle skin palettes via cross-cut Sinkhorn OT priors, propagating temporal foreground mattes smoothly, and exporting algebraic <strong><code>.cube</code> Dual 3D LUTs</strong> for real-time evaluation in Final Cut Pro or DaVinci Resolve.</p>
-
-  <div class="license-box">
-    <strong>Open-Source Commercial License &amp; Prominent UI Attribution (v1.0):</strong> Authored by <strong>Mario Bock</strong>. Commercial applications, plugins, and services are explicitly permitted provided derivative software displays this notice prominently inside the Initiation Interface where users trigger the algorithms:<br />
-    <code>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)</code>
+  <div class="lic-box">
+    <strong>License &amp; Mandatory Prominent Attribution:</strong> Authored by <strong>Mario Bock</strong> under the <em>Mario Bock Permissive Commercial &amp; Prominent UI Attribution License v1.0</em>. Commercial use is permitted; any derivative graphical UI must display prominently inside its Initiation Interface: <code>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (https://github.com/bockmar06/nuthead-ai-for-pictures)</code>.
   </div>
 
-  <h2>References</h2>
-  <ol class="refs">
-    <li>Black Forest Labs (2026). <em>FLUX.2-klein-4B Weights (Apache-2.0)</em>. &middot; <strong>2.</strong> Lee, J. (2025). <em>stable-diffusion.cpp (MIT)</em>. &middot; <strong>3.</strong> Zhang et al. (2023). <em>SCUNet Blind Denoising</em>.</li>
-    <li>Immerkaer, J. (1996). <em>Fast Noise Variance Estimation</em>, CVIU. &middot; <strong>5.</strong> He, K. et al. (2013). <em>Guided Image Filtering</em>, IEEE TPAMI. &middot; <strong>6.</strong> Cuturi, M. (2013). <em>Sinkhorn Distances</em>, NeurIPS.</li>
-    <li>Apple Inc. (2025). <em>Vision Framework &amp; CIRAWFilter</em>. &middot; <strong>8.</strong> Lugaresi et al. (2019). <em>MediaPipe &amp; YuNet</em>. &middot; <strong>9.</strong> Coffin &amp; LibRaw LLC (2025). <em>LibRaw / RawSpeed</em>.</li>
-  </ol>
 </body>
 </html>

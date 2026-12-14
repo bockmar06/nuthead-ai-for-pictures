@@ -243,7 +243,95 @@ def fit_linear_precondition_params(lin_rgb: np.ndarray) -> dict[str, Any]:
 
     y0 = sm @ lum_w
     p50_y = max(float(np.percentile(y0, 50.0)), 1e-4)
+    p85_y = max(float(np.percentile(y0, 85.0)), 1e-4)
+    p95_y = max(float(np.percentile(y0, 95.0)), 1e-4)
     p98_y = max(float(np.percentile(y0, 98.0)), 1e-3)
+    dark_frac = float((y0 < 0.015).mean())
+
+    if dark_frac > 0.55:
+        prev_gain = min(6.0, 0.25 / max(p85_y, 0.01))
+        prev_u8 = np.uint8(np.round(np.clip(_linear_to_srgb(np.clip(sm * prev_gain, 0.0, 1.0)), 0.0, 1.0) * 255.0))
+        faces = _detect_yunet_faces(prev_u8, min_area=120, score_threshold=0.50)
+
+        poi_mask = np.zeros(sm.shape[:2], dtype=bool)
+        face_ys = []
+        for fx, fy, fw, fh in faces:
+            x0_f, y0_f = max(0, int(fx)), max(0, int(fy))
+            x1_f, y1_f = min(tw, int(fx + fw)), min(th, int(fy + fh))
+            if x1_f > x0_f and y1_f > y0_f:
+                poi_mask[y0_f:y1_f, x0_f:x1_f] = True
+                face_ys.append(float(np.percentile(y0[y0_f:y1_f, x0_f:x1_f], 55)))
+
+        if face_ys:
+            face_y = float(np.median(face_ys))
+            gain_e = float(np.clip(min(0.15 / max(face_y, 0.0025), max(1.35 / p98_y, 2.2)), 0.72, 12.0))
+        else:
+            poi_mask = (y0 >= max(0.010, p95_y * 0.22)) & (y0 <= p98_y * 1.05)
+            poi_y = float(np.median(y0[poi_mask])) if int(poi_mask.sum()) >= 120 else max(p85_y, p50_y)
+            gain_e = float(np.clip(min(0.12 / max(poi_y, 0.004), max(1.35 / p98_y, 2.2)), 0.72, 12.0))
+
+        srgb0 = _to_filmic_srgb(sm, gain_e, np.ones(3, np.float32))
+        lab0 = cv2.cvtColor(srgb0, cv2.COLOR_RGB2LAB)
+        c0 = np.hypot(lab0[..., 1], lab0[..., 2])
+        m0 = (lab0[..., 0] > 12.0) & (lab0[..., 0] < 88.0)
+        cast0 = float(np.hypot(float(np.median(lab0[..., 1][m0])), float(np.median(lab0[..., 2][m0])))) if int(np.count_nonzero(m0)) >= 120 else 0.0
+        cm0 = m0 & (c0 > 4.0)
+        if int(np.count_nonzero(cm0)) >= 80:
+            ang0 = np.arctan2(lab0[..., 2][cm0], lab0[..., 1][cm0])
+            mono_r0 = float(np.hypot(float(np.mean(np.cos(ang0))), float(np.mean(np.sin(ang0)))))
+        else:
+            mono_r0 = 0.0
+
+        x0_rgb = sm * gain_e
+        mx0 = x0_rgb.max(axis=2)
+        raw_mx0 = sm.max(axis=2)
+        y_e = x0_rgb @ lum_w
+        valid_wb = (y_e > 0.04) & (mx0 < 0.78) & (raw_mx0 < 0.65)
+        if int(np.count_nonzero(valid_wb)) >= 100:
+            med_rgb = np.median(np.maximum(x0_rgb[valid_wb], 1e-5), axis=0)
+            raw_g = np.clip(med_rgb[1] / np.maximum(med_rgb, 1e-5), 0.68, 1.55)
+            raw_g /= max(float(raw_g @ lum_w), 1e-5)
+        else:
+            raw_g = np.ones(3, np.float32)
+
+        s_cast = float(np.clip((cast0 - 2.0) / 6.0, 0.0, 1.0))
+        s_mono = float(np.clip((mono_r0 - 0.45) / 0.35, 0.0, 1.0))
+        wb_s = float(np.clip(s_cast * (0.30 + 0.52 * s_mono), 0.0, 0.80)) * 0.75
+        gains = (1.0 + wb_s * (raw_g - 1.0)).astype(np.float32)
+        gains /= max(float(gains @ lum_w), 1e-5)
+
+        srgb_wb = _to_filmic_srgb(sm, gain_e, gains)
+        lab_wb = cv2.cvtColor(srgb_wb, cv2.COLOR_RGB2LAB)
+        l_wb = lab_wb[..., 0]
+        p50_l_poi = float(np.percentile(l_wb[poi_mask], 50.0)) if int(poi_mask.sum()) >= 80 else float(np.percentile(l_wb, 80.0))
+        dark_keep = 1.0 - float(np.clip((dark_frac - 0.55) / 0.25, 0.0, 0.85))
+        lift_amt = (float(np.clip((48.0 - p50_l_poi) * 0.45, 0.0, 12.0)) * dark_keep) if p50_l_poi < 48.0 else 0.0
+
+        t_l = np.clip(l_wb / 100.0, 0.0, 1.0)
+        blk_g = _smoothstep((l_wb - 10.0) / 14.0)
+        bump = np.power(np.clip(t_l / 0.24, 0.0, 1.0), 0.72) * _smoothstep((0.80 - t_l) / 0.52) * blk_g
+        l_out = np.clip(l_wb + lift_amt * bump, 0.0, 99.0)
+        hi_guard = _smoothstep((80.0 - l_out) / 20.0)
+        c_lscale = np.clip((l_out + 8.0) / (l_wb + 8.0), 0.92, 1.38)
+        c_lscale = np.where(c_lscale > 1.0, 1.0 + (c_lscale - 1.0) * hi_guard, c_lscale)
+        c_s = np.hypot(lab_wb[..., 1] * c_lscale, lab_wb[..., 2] * c_lscale)
+        mid_c = (l_out > 18.0) & (l_out < 76.0) & (c_s > 2.2)
+        c50 = float(np.percentile(c_s[mid_c], 50.0)) if int(np.count_nonzero(mid_c)) >= 80 else 15.0
+        chroma_boost = float(np.clip(17.5 / max(c50, 9.0), 1.02, 1.32))
+
+        return {
+            "gain_e": gain_e,
+            "gains": gains.astype(np.float32),
+            "lift_amt": lift_amt,
+            "chroma_boost": chroma_boost,
+            "wb_s": round(wb_s, 3),
+            "mono_r0": round(mono_r0, 3),
+            "c50": round(c50, 2),
+            "p50_l": round(p50_l_poi, 2),
+            "scene_mode": "dark_mood",
+            "dark_frac": round(dark_frac, 3),
+        }
+
     gain_e = float(np.clip(min(0.18 / p50_y, max(1.55 / p98_y, 2.8)), 0.72, 15.0))
 
     srgb0 = _to_filmic_srgb(sm, gain_e, np.ones(3, np.float32))
@@ -309,11 +397,14 @@ def fit_linear_precondition_params(lin_rgb: np.ndarray) -> dict[str, Any]:
         "mono_r0": round(mono_r0, 3),
         "c50": round(c50, 2),
         "p50_l": round(p50_l, 2),
+        "scene_mode": "normal",
+        "dark_frac": round(dark_frac, 3),
     }
 
 
 def apply_linear_precondition(lin_rgb: np.ndarray, params: dict[str, Any]) -> np.ndarray:
     """Applies fitted linear exposure/WB/shoulder, shadow log-lift, and highlight-safe color-wheel spread -> sRGB [0..1]."""
+    is_dark_mood = params.get("scene_mode") == "dark_mood"
     srgb_wb = _to_filmic_srgb(lin_rgb, params["gain_e"], params["gains"])
     lab = cv2.cvtColor(srgb_wb, cv2.COLOR_RGB2LAB)
     l_in = lab[..., 0]
@@ -321,6 +412,8 @@ def apply_linear_precondition(lin_rgb: np.ndarray, params: dict[str, Any]) -> np
     if lift_amt > 0.05:
         t_l = np.clip(l_in / 100.0, 0.0, 1.0)
         bump = np.power(np.clip(t_l / 0.24, 0.0, 1.0), 0.72) * _smoothstep((0.80 - t_l) / 0.52)
+        if is_dark_mood:
+            bump = bump * _smoothstep((l_in - 10.0) / 14.0)
         l_out = np.clip(l_in + lift_amt * bump, 0.0, 99.0).astype(np.float32)
     else:
         l_out = l_in
@@ -332,8 +425,8 @@ def apply_linear_precondition(lin_rgb: np.ndarray, params: dict[str, Any]) -> np
     b_s = lab[..., 2] * c_lscale
 
     c_s = np.hypot(a_s, b_s)
-    w_neut = _smoothstep((c_s - 1.5) / 3.8)
-    w_sh = _smoothstep((l_out - 4.0) / 10.0)
+    w_neut = _smoothstep((c_s - 2.0) / 4.0) if is_dark_mood else _smoothstep((c_s - 1.5) / 3.8)
+    w_sh = _smoothstep((l_out - 12.0) / 14.0) if is_dark_mood else _smoothstep((l_out - 4.0) / 10.0)
     w_hi = _smoothstep((82.0 - l_out) / 22.0)
     fade_hi_c = 1.0 - 0.78 * _smoothstep((c_s - 24.0) / 20.0)
     c_new = c_s * (1.0 + (float(params["chroma_boost"]) - 1.0) * w_neut * w_sh * w_hi * fade_hi_c)
@@ -365,13 +458,20 @@ def preview_jpg(rgb, path, max_edge=512):
     return tw, th
 
 
-def prepare_basis_preview(raw_path, preview_path, max_edge=512, raw_decode_bin=None, overrides_dir=None):
+def prepare_basis_preview_with_meta(raw_path, preview_path, max_edge=512, raw_decode_bin=None, overrides_dir=None):
     preview_path.parent.mkdir(parents=True, exist_ok=True)
     lin16 = develop_raw_linear_u16(raw_path, half=True, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir)
     lin_f32 = lin16.astype(np.float32) / 65535.0
     srgb01, params = precondition_linear_rgb(lin_f32)
     u8 = np.uint8(np.round(np.clip(srgb01, 0.0, 1.0) * 255.0))
     tw, th = preview_jpg(u8, preview_path, max_edge=max_edge)
+    return preview_path, tw, th, params
+
+
+def prepare_basis_preview(raw_path, preview_path, max_edge=512, raw_decode_bin=None, overrides_dir=None):
+    preview_path, tw, th, params = prepare_basis_preview_with_meta(
+        raw_path, preview_path, max_edge=max_edge, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
+    )
     return preview_path, tw, th, params["gain_e"]
 
 
@@ -742,35 +842,45 @@ def _face_skin_calm_weight(
     src_hp_arr: np.ndarray,
     dst_hp_arr: np.ndarray,
     s_val: float,
+    face_area_frac: float = 0.01,
+    surround_c_med: float | None = None,
+    raw_c_med: float | None = None,
 ) -> float:
-    """Gate editorial skin chroma restraint by BOTH facial luminance-detail gap and actual chroma excess.
-
-    When well-lit faces already retain rich luminance contrast & micro-detail matching the neural reference
-    and natural chroma (e.g., daylight or clean studio portraits), returns 0.0 (zero skin desaturation).
-    When the AI invented stronger highlights/detail than the real face has OR skin chroma pushes into
-    oversaturated indoor tungsten hues, returns smoothly toward 1.0.
-    """
+    """Continuous multi-factor calibration weight balancing facial dynamics, face size, surround separation, and LUT push."""
     src_span = float(np.percentile(src_l_arr, 90) - np.percentile(src_l_arr, 10))
     dst_span = float(np.percentile(dst_l_arr, 90) - np.percentile(dst_l_arr, 10))
     src_hi = float(np.percentile(src_l_arr, 90) - np.percentile(src_l_arr, 50))
     dst_hi = float(np.percentile(dst_l_arr, 90) - np.percentile(dst_l_arr, 50))
     det_ratio = float(np.median(src_hp_arr)) / max(float(np.median(dst_hp_arr)), 0.4)
 
-    span_gap = float(np.clip((0.90 - src_span / max(dst_span, 8.0)) / 0.25, 0.0, 1.0))
-    hi_gap = float(np.clip((0.90 - src_hi / max(dst_hi, 4.0)) / 0.30, 0.0, 1.0))
-    local_det_gap = float(np.clip((0.88 - det_ratio) / 0.25, 0.0, 1.0))
-    low_hi = float(np.clip((10.5 - src_hi) / 5.5, 0.0, 1.0))
-    detail_gap = max(span_gap, hi_gap, local_det_gap, low_hi)
+    span_gap = float(np.clip((0.92 - src_span / max(dst_span, 8.0)) / 0.30, 0.0, 1.0))
+    hi_gap = float(np.clip((0.90 - src_hi / max(dst_hi, 4.0)) / 0.34, 0.0, 1.0))
+    local_det_gap = float(np.clip((0.88 - det_ratio) / 0.30, 0.0, 1.0))
+    flat_pen = float(np.clip((12.0 - src_hi) / 8.0, 0.0, 1.0))
+    dyn_gap = 0.38 * span_gap + 0.28 * hi_gap + 0.22 * local_det_gap + 0.12 * flat_pen
 
     c_med = float(np.median(np.hypot(src_ab_arr[:, 0], src_ab_arr[:, 1])))
     a_med = float(np.median(src_ab_arr[:, 0]))
-    c_excess = float(np.clip((c_med - 26.5) / 5.5, 0.0, 1.0))
-    a_excess = float(np.clip((a_med - 19.5) / 4.5, 0.0, 1.0))
-    sat_excess = max(c_excess, a_excess)
-    mod_sat = float(np.clip((c_med - 21.0) / 5.0, 0.0, 1.0))
+    c_excess = float(np.clip((c_med - 24.5) / 8.0, 0.0, 1.0))
+    a_excess = float(np.clip((a_med - 18.5) / 6.0, 0.0, 1.0))
+    sat_over = 0.65 * c_excess + 0.35 * a_excess
+    mod_sat = float(np.clip((c_med - 19.5) / 7.5, 0.0, 1.0))
 
-    w = max(sat_excess * (0.75 + 0.25 * detail_gap), detail_gap * mod_sat)
-    return float(np.clip(w * s_val, 0.0, 1.0))
+    sep_factor = 1.0
+    if surround_c_med is not None:
+        c_diff = c_med - float(surround_c_med)
+        sep_factor = float(np.clip(0.85 + 0.30 * np.clip((c_diff - 6.0) / 14.0, 0.0, 1.0), 0.85, 1.15))
+
+    size_factor = float(np.clip(1.0 - 0.35 * np.clip((face_area_frac - 0.015) / 0.030, 0.0, 1.0), 0.65, 1.0))
+
+    push_factor = 1.0
+    if raw_c_med is not None and raw_c_med > 2.0:
+        c_push = (c_med - float(raw_c_med)) / max(float(raw_c_med), 6.0)
+        push_factor = float(np.clip(0.85 + 0.30 * np.clip(c_push / 0.60, 0.0, 1.0), 0.85, 1.15))
+
+    raw_w = 0.65 * (dyn_gap * mod_sat) + 0.55 * sat_over * (0.45 + 0.55 * dyn_gap)
+    w = raw_w * sep_factor * size_factor * push_factor
+    return float(np.clip(w * s_val, 0.0, 0.95))
 
 
 def _learn_person_calibrations(
@@ -779,6 +889,7 @@ def _learn_person_calibrations(
     ref_small_rgb: np.ndarray,
     persons: list[dict[str, Any]],
     strength: float,
+    raw_small_lab: np.ndarray | None = None,
 ) -> tuple[list[dict[str, Any]], np.ndarray, np.ndarray, np.ndarray, float, float, list[dict[str, Any]]]:
     """Compute scene-wide YuNet skin anchors (a*/b*, L* curve, highlight chroma curve), flat-light factor, & per-face calibration."""
     h, w = post_lut_small_lab.shape[:2]
@@ -795,6 +906,8 @@ def _learn_person_calibrations(
     dst_skin_ok = _strict_skin_mask(dst_small_lab) > 0.35
     src_hp = np.abs(post_lut_small_lab[..., 0] - cv2.GaussianBlur(post_lut_small_lab[..., 0], (0, 0), 3.0))
     dst_hp = np.abs(dst_small_lab[..., 0] - cv2.GaussianBlur(dst_small_lab[..., 0], (0, 0), 3.0))
+    post_c_map = np.hypot(post_lut_small_lab[..., 1], post_lut_small_lab[..., 2])
+    raw_c_map = np.hypot(raw_small_lab[..., 1], raw_small_lab[..., 2]) if raw_small_lab is not None else None
 
     def _face_skin_mask(fx: float, fy: float, fw: float, fh: float, extra_mask: np.ndarray | None = None) -> np.ndarray | None:
         f_mask = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=0.18, y_pad=0.20)
@@ -818,13 +931,28 @@ def _learn_person_calibrations(
             return None
         return f_pix
 
-    all_face_entries: list[tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    def _face_context_metrics(fx: float, fy: float, fw: float, fh: float, f_pix: np.ndarray) -> tuple[float, float | None, float | None]:
+        area_frac = float(fw * fh) / max(float(h * w), 1.0)
+        sur_c: float | None = None
+        ell_in = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=0.18, y_pad=0.20)
+        ring = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=-0.60, y_pad=-0.60)
+        if ell_in is not None and ring is not None:
+            sur_m = ring & (~ell_in) & (~dst_skin_ok)
+            if int(np.count_nonzero(sur_m)) >= 50:
+                sur_c = float(np.median(post_c_map[sur_m]))
+        raw_c = float(np.median(raw_c_map[f_pix])) if raw_c_map is not None else None
+        return area_frac, sur_c, raw_c
+
+    all_face_entries: list[tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float | None, float | None]] = []
     face_valid_pix: dict[int, np.ndarray] = {}
+    face_ctx_cache: dict[int, tuple[float, float | None, float | None]] = {}
     for idx_f, (fx, fy, fw, fh) in enumerate(face_boxes):
         f_pix = _face_skin_mask(fx, fy, fw, fh)
         if f_pix is None:
             continue
         face_valid_pix[idx_f] = f_pix
+        ctx_f = _face_context_metrics(fx, fy, fw, fh, f_pix)
+        face_ctx_cache[idx_f] = ctx_f
         delta_ab = (np.median(dst_small_lab[..., 1:][f_pix], axis=0) - np.median(post_lut_small_lab[..., 1:][f_pix], axis=0)).astype(np.float32)
         all_face_entries.append((
             float(fw * fh),
@@ -836,6 +964,9 @@ def _learn_person_calibrations(
             dst_small_lab[..., 1:][f_pix],
             src_hp[f_pix],
             dst_hp[f_pix],
+            ctx_f[0],
+            ctx_f[1],
+            ctx_f[2],
         ))
 
     skin_c_curve = ones_c.copy()
@@ -856,7 +987,7 @@ def _learn_person_calibrations(
         dst_skin_ls = [e[4] for e in use_entries]
         global_flat_c = float(np.median([_face_flat_c(e[3], e[4], s) for e in use_entries]))
         global_calm_w = float(np.median([
-            _face_skin_calm_weight(e[3], e[4], e[5] + global_skin_ab[None, :], e[7], e[8], s)
+            _face_skin_calm_weight(e[3], e[4], e[5] + global_skin_ab[None, :], e[7], e[8], s, e[9], e[10], e[11])
             for e in use_entries
         ]))
 
@@ -943,6 +1074,7 @@ def _learn_person_calibrations(
                             (np.median(dst_small_lab[..., 1:][f_pix], axis=0) - np.median(post_lut_small_lab[..., 1:][f_pix], axis=0)).astype(np.float32)
                         )
                         person_flats.append(_face_flat_c(post_lut_small_lab[..., 0][f_pix], dst_small_lab[..., 0][f_pix], s))
+                        ctx_f = face_ctx_cache.get(idx_f) or _face_context_metrics(fx, fy, fw, fh, f_pix)
                         person_calms.append(
                             _face_skin_calm_weight(
                                 post_lut_small_lab[..., 0][f_pix],
@@ -951,6 +1083,9 @@ def _learn_person_calibrations(
                                 src_hp[f_pix],
                                 dst_hp[f_pix],
                                 s,
+                                ctx_f[0],
+                                ctx_f[1],
+                                ctx_f[2],
                             )
                         )
             raw_delta = np.mean(person_deltas, axis=0).astype(np.float32) if person_deltas else None
@@ -999,6 +1134,7 @@ def _learn_person_calibrations(
             3.5,
         ))
         flat_c = _face_flat_c(post_lut_small_lab[..., 0][f_pix], dst_small_lab[..., 0][f_pix], s)
+        ctx_f = face_ctx_cache.get(idx_f) or _face_context_metrics(fx, fy, fw, fh, f_pix)
         bg_calm_w = _face_skin_calm_weight(
             post_lut_small_lab[..., 0][f_pix],
             dst_small_lab[..., 0][f_pix],
@@ -1006,6 +1142,9 @@ def _learn_person_calibrations(
             src_hp[f_pix],
             dst_hp[f_pix],
             s,
+            ctx_f[0],
+            ctx_f[1],
+            ctx_f[2],
         )
         bg_face_cals.append({
             "cx_n": float((fx + 0.5 * fw) / max(w, 1)),
@@ -1462,7 +1601,7 @@ def render_with_reference(
 
     # Stage 4: Global YuNet skin anchors + highlight chroma roll-off + per-person & soft midground face anchors
     person_cals, global_skin_ab, skin_l_curve, skin_c_curve, global_flat_c, global_calm_w, bg_face_cals = _learn_person_calibrations(
-        post_lut_small, dst_small_lab, ref_crop, persons, s
+        post_lut_small, dst_small_lab, ref_crop, persons, s, raw_small_lab=raw_small_lab
     )
 
     fg_sat_m = fg_small > 0.62
@@ -1773,6 +1912,7 @@ def render_with_reference(
         personsCalibrated=len(person_cals),
         denoiser=denoiser_meta,
         noiseCheck=noise_stats,
+        sceneMode=precond_params.get("scene_mode", "normal"),
         skinCalmWeight=round(float(global_calm_w), 3),
         grainSigma=round(grain_sigma, 3),
         elapsedSec=round(time.time() - t_start, 2),
