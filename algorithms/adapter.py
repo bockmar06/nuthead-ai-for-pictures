@@ -468,9 +468,9 @@ def prepare_and_cull(req: dict[str, Any]):
                 })
 
         sensitivity = str(culling.get("sensitivity", "balanced"))
-        min_focus_map = {"soft": 0.048, "balanced": 0.054, "strict": 0.062}
-        min_stp_face_map = {"soft": 1.12, "balanced": 1.18, "strict": 1.22}
-        min_stp_scene_map = {"soft": 1.72, "balanced": 1.84, "strict": 1.94}
+        min_focus_map = {"soft": 0.052, "balanced": 0.058, "strict": 0.065}
+        min_stp_face_map = {"soft": 1.15, "balanced": 1.21, "strict": 1.26}
+        min_stp_scene_map = {"soft": 1.76, "balanced": 1.88, "strict": 1.98}
         raw_min_focus = float(culling.get("minFocus", 0.0) or 0.0)
         # Guard against stale/uncalibrated legacy UI values (> 0.25 would reject almost all real camera photos)
         if raw_min_focus > 0.25:
@@ -482,12 +482,12 @@ def prepare_and_cull(req: dict[str, Any]):
             min_stp_scene = 0.0
         elif raw_min_focus > 0.0:
             min_focus = raw_min_focus
-            min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
-            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.84)
+            min_stp_face = min_stp_face_map.get(sensitivity, 1.21)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.88)
         else:
-            min_focus = min_focus_map.get(sensitivity, 0.054)
-            min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
-            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.84)
+            min_focus = min_focus_map.get(sensitivity, 0.058)
+            min_stp_face = min_stp_face_map.get(sensitivity, 1.21)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.88)
 
         group_and_select(
             records,
@@ -497,6 +497,7 @@ def prepare_and_cull(req: dict[str, Any]):
             lang="en" if en else "de",
             min_steepness_face=min_stp_face,
             min_steepness_scene=min_stp_scene,
+            burst_keep_count=max(1, min(10, int(culling.get("burstKeepCount", 1) or 1))),
         )
 
         # Stage 1.5: Post-denoise native sharpness verification for noisy/borderline selected candidates

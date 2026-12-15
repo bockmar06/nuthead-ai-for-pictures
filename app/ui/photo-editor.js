@@ -38,6 +38,7 @@
     photoDropBlurry: "Unscharfe / verwackelte Bilder verwerfen",
     photoDropBlinks: "Bilder mit geschlossenen Augen verwerfen",
     photoGroupBursts: "Serienbilder gruppieren (nur bestes behalten)",
+    photoBurstKeepLabel: "Max. Bilder pro Serie",
     photoMinFocus: "Mindest-Schärfe",
     photoMinFocusAuto: "Auto",
     photoRawCheckTitle: "RAW-Kompatibilität & Scan",
@@ -140,6 +141,7 @@
     photoDropBlurry: "Discard blurry / shaken photos",
     photoDropBlinks: "Discard photos with closed eyes",
     photoGroupBursts: "Group bursts (keep best shot only)",
+    photoBurstKeepLabel: "Keep per series",
     photoMinFocus: "Minimum focus",
     photoMinFocusAuto: "Auto",
     photoRawCheckTitle: "RAW compatibility & scan",
@@ -227,6 +229,7 @@
       dropBlurry: true,
       dropBlinks: true,
       groupBursts: true,
+      burstKeepCount: 1,
       minFocus: 0,
     },
     engine: "flux2_local",
@@ -355,6 +358,7 @@
         dropBlurry: Boolean(photo.culling.dropBlurry),
         dropBlinks: Boolean(photo.culling.dropBlinks),
         groupBursts: Boolean(photo.culling.groupBursts),
+        burstKeepCount: Math.max(1, Math.min(10, parseInt(photo.culling.burstKeepCount, 10) || 1)),
         minFocus: Number.isFinite(Number(photo.culling.minFocus)) ? Math.max(0, Number(photo.culling.minFocus)) : 0,
       },
       engine: photo.engine,
@@ -397,6 +401,11 @@
     if (el("photo-drop-blurry")) el("photo-drop-blurry").checked = photo.culling.dropBlurry;
     if (el("photo-drop-blinks")) el("photo-drop-blinks").checked = photo.culling.dropBlinks;
     if (el("photo-group-bursts")) el("photo-group-bursts").checked = photo.culling.groupBursts;
+    if (el("photo-burst-keep")) {
+      el("photo-burst-keep").value = String(Math.max(1, Math.min(10, parseInt(photo.culling.burstKeepCount, 10) || 1)));
+      el("photo-burst-keep").disabled = !photo.culling.groupBursts;
+    }
+    el("photo-burst-keep-wrap")?.classList.toggle("is-muted", !photo.culling.groupBursts);
     el("photo-cull-details")?.classList.toggle("is-muted", !photo.culling.enabled);
 
     document.querySelectorAll("[data-photo-engine]").forEach((card) => {
@@ -962,6 +971,12 @@
     });
     el("photo-group-bursts")?.addEventListener("change", (e) => {
       photo.culling.groupBursts = e.target.checked;
+      syncDomFromState();
+      savePrefs();
+    });
+    el("photo-burst-keep")?.addEventListener("change", (e) => {
+      photo.culling.burstKeepCount = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1));
+      e.target.value = String(photo.culling.burstKeepCount);
       savePrefs();
     });
 

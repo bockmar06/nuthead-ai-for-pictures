@@ -95,19 +95,24 @@ def fingerprint(rgb):
     )
 
 
-def similar(a, b, seconds=15):
+def similar(a, b, seconds=20):
     # Missing capture time never silently substitutes filesystem copy time.
     if a.get("captured") is None or b.get("captured") is None:
         return False
     if a.get("camera") != b.get("camera"):
         return False
-    if abs(a["captured"] - b["captured"]) > seconds:
+    dt = abs(a["captured"] - b["captured"])
+    if dt > seconds:
         return False
     if a.get("orientation") != b.get("orientation"):
         return False
     h = sum(x != y for x, y in zip(a["fingerprint"]["hash"], b["fingerprint"]["hash"]))
     dist = np.abs(np.array(a["fingerprint"]["hist"]) - np.array(b["fingerprint"]["hist"])).sum() / 2.0
-    if h <= 10 and dist < 0.15 and a.get("main_faces", 0) == b.get("main_faces", 0):
+    if h <= 14 and dist < 0.24:
+        return True
+    if dt <= 4.0 and h <= 36 and dist < 0.24:
+        return True
+    if dt <= 8.0 and h <= 24 and dist < 0.32:
         return True
     if h > 28:
         return False
@@ -117,21 +122,21 @@ def similar(a, b, seconds=15):
     da = np.frombuffer(bytes.fromhex(fa["descriptors"]), np.uint8).reshape(-1, 32)
     db = np.frombuffer(bytes.fromhex(fb["descriptors"]), np.uint8).reshape(-1, 32)
     pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(da, db, k=2)
-    matches = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.72 * p[1].distance]
-    if len(matches) < 25:
+    matches = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.74 * p[1].distance]
+    if len(matches) < 20:
         return False
     pa = np.array([fa["keypoints"][m.queryIdx] for m in matches], np.float32)
     pb = np.array([fb["keypoints"][m.trainIdx] for m in matches], np.float32)
     matrix, inliers = cv2.estimateAffinePartial2D(
-        pa, pb, method=cv2.RANSAC, ransacReprojThreshold=0.012, maxIters=1000
+        pa, pb, method=cv2.RANSAC, ransacReprojThreshold=0.015, maxIters=1000
     )
-    if matrix is None or inliers.mean() < 0.65:
+    if matrix is None or inliers.mean() < 0.50:
         return False
     scale = float(np.sqrt(matrix[0, 0] ** 2 + matrix[0, 1] ** 2))
     rotation = abs(float(np.degrees(np.arctan2(matrix[1, 0], matrix[0, 0]))))
     selected = pa[inliers.ravel().astype(bool)]
     coverage = float(cv2.contourArea(cv2.convexHull(selected)))
-    return 0.87 < scale < 1.15 and rotation < 7.0 and np.linalg.norm(matrix[:, 2]) < 0.18 and coverage > 0.15
+    return 0.84 < scale < 1.19 and rotation < 9.0 and np.linalg.norm(matrix[:, 2]) < 0.26 and coverage > 0.08
 
 
 def group_and_select(
@@ -142,6 +147,7 @@ def group_and_select(
     lang="de",
     min_steepness_face=0.0,
     min_steepness_scene=0.0,
+    burst_keep_count=1,
 ):
     """Groups similar burst shots and applies sharpness/blink culling rules."""
     en = str(lang or "de").lower().startswith("en")
@@ -179,6 +185,7 @@ def group_and_select(
             (bmn_f > 0.45 and emn_f < 0.16 and lkd_f < 0.50)
             or (bmn_f > 0.76)
             or (bmx > 0.82 and bmn_f > 0.55 and lkd_f < 0.65)
+            or (bmx > 0.78 and bmn_f > 0.45 and emn_f < 0.045)
         )
 
     if not group_bursts:
@@ -200,11 +207,12 @@ def group_and_select(
             r["review"] = bool(r.get("review"))
         return records
 
+    keep_n = max(1, int(burst_keep_count or 1))
     groups = []
     for r in sorted(records, key=lambda a: (a.get("captured") if a.get("captured") is not None else float("inf"), a["id"])):
         match = None
         for g in reversed(groups[-20:]):
-            if all(similar(r, x) for x in g):
+            if similar(r, g[-1]) or similar(r, g[0]):
                 match = g
                 break
         if match is None:
@@ -217,13 +225,15 @@ def group_and_select(
         viable = [r for r in ordered if not _is_blurry(r) and not _is_blink(r)]
         if len(viable) >= 2 and any(float(r.get("blink") or 0.0) <= 0.35 for r in viable):
             open_eye = [r for r in viable if float(r.get("blink") or 0.0) <= 0.42]
-            best = open_eye[0] if open_eye else viable[0]
+            closed_or_half = [r for r in viable if float(r.get("blink") or 0.0) > 0.42]
+            ranked = open_eye + closed_or_half
         else:
-            best = viable[0] if viable else None
+            ranked = viable
+        winners = set(id(r) for r in ranked[:keep_n])
         for r in g:
             r["group"] = i + 1
             r["group_size"] = len(g)
-            if r is best:
+            if id(r) in winners:
                 r["selected"] = True
                 r["cullTag"] = "kept_single" if len(g) == 1 else "kept_best"
                 r["reason"] = msg_single if len(g) == 1 else msg_best

@@ -1920,11 +1920,11 @@ def render_with_reference(
 # ---------------------------------------------------------------------------------------------
 # Stage 1.5: post-denoise native sharpness verification (runs BEFORE the expensive AI reference)
 # ---------------------------------------------------------------------------------------------
-FACE_MIN_FOCUS = 0.062
-FACE_MIN_G98 = 0.079
-SCENE_MIN_FOCUS = 0.042
-SCENE_MIN_G98 = 0.055
-SCENE_MIN_ST03 = 1.24
+FACE_MIN_FOCUS = 0.069
+FACE_MIN_G98 = 0.089
+SCENE_MIN_FOCUS = 0.052
+SCENE_MIN_G98 = 0.068
+SCENE_MIN_ST03 = 1.28
 
 
 def _sharp_metrics_u8(crop_u8: np.ndarray) -> dict[str, float]:
@@ -1977,7 +1977,7 @@ def measure_denoised_sharpness_rgb(rgb_u8: np.ndarray) -> dict[str, Any]:
     H, W = rgb_u8.shape[:2]
     sc = min(1.0, 1600.0 / max(H, W))
     ov = cv2.resize(rgb_u8, (max(1, round(W * sc)), max(1, round(H * sc))), interpolation=cv2.INTER_AREA)
-    faces = _co_primary_faces(_detect_yunet_faces(ov, min_area=400, score_threshold=0.72))
+    faces = _co_primary_faces(_detect_yunet_faces(ov, min_area=400, score_threshold=0.80))
     vals = []
     if faces:
         for fx, fy, fw, fh in faces:
@@ -2031,7 +2031,7 @@ def verify_sharpness_post_denoise(
         u8 = (u16 >> 8).astype(np.uint8)
         return cv2.fastNlMeansDenoisingColored(u8, None, 10, 10, 5, 11)
 
-    faces = _co_primary_faces(_detect_yunet_faces(ov_u8, min_area=400, score_threshold=0.72))
+    faces = _co_primary_faces(_detect_yunet_faces(ov_u8, min_area=400, score_threshold=0.80))
     vals = []
     if faces:
         for fx, fy, fw, fh in faces:
