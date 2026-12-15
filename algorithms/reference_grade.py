@@ -1967,7 +1967,15 @@ def _focal_peak_center(ov_u8: np.ndarray) -> tuple[int, int]:
 def _judge(mode: str, vals: list[dict[str, float]]) -> tuple[bool, dict[str, float]]:
     if mode == "face":
         best = {k: max(v[k] for v in vals) for k in ("foc", "g98", "st03")}
-        return (best["foc"] >= FACE_MIN_FOCUS and best["g98"] >= FACE_MIN_G98), best
+        med_foc = float(np.median([v["foc"] for v in vals]))
+        med_g98 = float(np.median([v["g98"] for v in vals]))
+        ok = (
+            best["foc"] >= FACE_MIN_FOCUS
+            and best["g98"] >= FACE_MIN_G98
+            and med_foc >= 0.064
+            and med_g98 >= 0.082
+        )
+        return ok, best
     best = vals[0]
     return (best["foc"] >= SCENE_MIN_FOCUS and best["g98"] >= SCENE_MIN_G98 and best["st03"] >= SCENE_MIN_ST03), best
 
