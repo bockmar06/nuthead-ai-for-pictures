@@ -1307,6 +1307,7 @@ def render_with_reference(
     denoise_bin: Path | None = None,
     denoise_model: Path | None = None,
     progress_cb: Callable[[str], None] | None = None,
+    abort_if_blurry_post_denoise: bool = False,
 ) -> dict:
     """Develop `raw_path` at full resolution and transfer look/crop via high-res masks + 3D LUT + Pre-LUT denoise."""
     t_start = time.time()
@@ -1448,6 +1449,17 @@ def render_with_reference(
             del lifted_u16
             denoiser_meta = {**d_meta, **noise_stats}
             if clean_u16 is not None:
+                if abort_if_blurry_post_denoise:
+                    chk_u8 = (clean_u16 >> 8).astype(np.uint8)
+                    pd_res = measure_denoised_sharpness_rgb(chk_u8)
+                    del chk_u8
+                    if not pd_res.get("keep", True):
+                        return {
+                            "abortedBlurryPostDenoise": True,
+                            "postDenoiseSharpness": pd_res,
+                            "outputFile": None,
+                            "elapsedSeconds": round(time.time() - t_start, 2),
+                        }
                 full = clean_u16
                 full_is_lifted = True
                 src_small_lifted = cv2.resize(full, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32) / 65535.0

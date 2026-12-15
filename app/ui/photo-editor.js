@@ -71,6 +71,9 @@
     photoStrengthLabel: "Look-Stärke",
     photoAllowCrop: "Smart-Crop / Geraderichten übernehmen",
     photoExportTiff: "Zusätzlich verlustfreies 16-Bit TIFF exportieren",
+    photoPerfModeLabel: "Auslastung (live):",
+    photoPerfNormal: "Normal",
+    photoPerfFast: "Schnell",
     photoNamingTitle: "Benennungskonzept",
     photoPrefixLabel: "Namenspräfix",
     photoSepLabel: "Trennzeichen",
@@ -174,6 +177,9 @@
     photoStrengthLabel: "Look strength",
     photoAllowCrop: "Apply smart crop / straightening",
     photoExportTiff: "Also export lossless 16-bit TIFF",
+    photoPerfModeLabel: "Workload (live):",
+    photoPerfNormal: "Normal",
+    photoPerfFast: "Fast",
     photoNamingTitle: "Naming scheme",
     photoPrefixLabel: "Name prefix",
     photoSepLabel: "Separator",
@@ -233,6 +239,7 @@
       minFocus: 0,
     },
     engine: "flux2_local",
+    perfMode: "normal",
     prompt: "",
     strength: 0.80,
     allowCrop: true,
@@ -362,6 +369,7 @@
         minFocus: Number.isFinite(Number(photo.culling.minFocus)) ? Math.max(0, Number(photo.culling.minFocus)) : 0,
       },
       engine: photo.engine,
+      perfMode: photo.perfMode === "fast" ? "fast" : "normal",
       prompt: "",
       strength: Number.isFinite(Number(photo.strength)) ? Math.min(1, Math.max(0.2, Number(photo.strength))) : 0.80,
       allowCrop: Boolean(photo.allowCrop),
@@ -417,6 +425,10 @@
     if (el("photo-strength-val")) el("photo-strength-val").textContent = `${Math.round(photo.strength * 100)} %`;
     if (el("photo-allow-crop")) el("photo-allow-crop").checked = photo.allowCrop;
     if (el("photo-export-tiff")) el("photo-export-tiff").checked = photo.exportTiff;
+    const pm = photo.perfMode === "fast" ? "fast" : "normal";
+    document.querySelectorAll("#photo-perf-chips .chip-btn, #live-perf-chips .chip-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.perf === pm);
+    });
 
     if (el("photo-name-prefix")) el("photo-name-prefix").value = photo.naming.prefix;
     if (el("photo-name-sep")) el("photo-name-sep").value = photo.naming.separator;
@@ -980,6 +992,17 @@
       savePrefs();
     });
 
+    document.querySelectorAll("#photo-perf-chips .chip-btn, #live-perf-chips .chip-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mode = btn.dataset.perf === "fast" ? "fast" : "normal";
+        photo.perfMode = mode;
+        syncDomFromState();
+        savePrefs();
+        try {
+          await invoke("set_photo_perf_mode", { mode, outputDir: photo.outputPath || null });
+        } catch {}
+      });
+    });
     el("btn-photo-rescan")?.addEventListener("click", () => triggerScan(true));
     el("btn-photo-open-raw-modal")?.addEventListener("click", openRawModal);
 

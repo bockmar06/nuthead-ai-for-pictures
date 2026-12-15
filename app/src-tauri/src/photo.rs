@@ -232,6 +232,50 @@ struct PhotoRuntime {
     denoise_model: Option<PathBuf>,
 }
 
+
+fn global_perf_mode_path() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("Nuthead AI").join("photo-perf-mode.json"))
+}
+
+pub fn get_photo_perf_mode() -> String {
+    if let Some(p) = global_perf_mode_path() {
+        if let Ok(txt) = std::fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if v["mode"].as_str() == Some("fast") {
+                    return "fast".to_string();
+                }
+            }
+        }
+    }
+    "normal".to_string()
+}
+
+pub fn set_photo_perf_mode(mode: &str, output_dir: Option<&str>) -> Result<String, String> {
+    let norm = if mode.trim().eq_ignore_ascii_case("fast") { "fast" } else { "normal" };
+    let body = serde_json::json!({ "mode": norm }).to_string();
+    if let Some(gp) = global_perf_mode_path() {
+        if let Some(parent) = gp.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = gp.with_extension("tmp");
+        std::fs::write(&tmp, &body).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &gp).map_err(|e| e.to_string())?;
+    }
+    if let Some(out) = output_dir {
+        let trimmed = out.trim();
+        if !trimmed.is_empty() {
+            let work = PathBuf::from(trimmed).join(".nuthead-work");
+            if work.is_dir() {
+                let target = work.join("perf_mode.json");
+                let tmp = work.join("perf_mode.tmp");
+                let _ = std::fs::write(&tmp, &body);
+                let _ = std::fs::rename(&tmp, &target);
+            }
+        }
+    }
+    Ok(norm.to_string())
+}
+
 fn photo_runtime() -> Result<PhotoRuntime, String> {
     let python = find_bundled_python().ok_or("Bundled Python runtime not found.")?;
     let alg_dir = find_algorithms_dir().ok_or("Algorithms directory not found.")?;
@@ -1030,6 +1074,7 @@ pub fn estimate_photo(cfg: &PhotoConfig) -> Value {
         "rawCount": raw_count,
         "survivingEstimate": surviving,
         "engine": cfg.engine,
+        "perfMode": if cfg.perf_mode.eq_ignore_ascii_case("fast") { "fast" } else { "normal" },
         "ramGb": (system_ram_gb() * 10.0).round() / 10.0,
         "learnedFactor": (factor * 1000.0).round() / 1000.0,
     })
@@ -1216,6 +1261,7 @@ pub async fn run_job(
         "sources": cfg.sources,
         "outputPath": cfg.output_path,
         "engine": cfg.engine,
+        "perfMode": if cfg.perf_mode.eq_ignore_ascii_case("fast") { "fast" } else { "normal" },
         "filters": cfg.filters,
         "culling": cfg.culling,
         "prompt": cfg.prompt,

@@ -73,8 +73,14 @@ pub struct PhotoCullingConfig {
     pub drop_blinks: bool,
     #[serde(default = "default_true")]
     pub group_bursts: bool,
+    #[serde(default = "default_one_u32")]
+    pub burst_keep_count: u32,
     #[serde(default)]
     pub min_focus: f64,
+}
+
+fn default_one_u32() -> u32 {
+    1
 }
 
 impl Default for PhotoCullingConfig {
@@ -85,6 +91,7 @@ impl Default for PhotoCullingConfig {
             drop_blurry: true,
             drop_blinks: true,
             group_bursts: true,
+            burst_keep_count: 1,
             min_focus: 0.0,
         }
     }
@@ -161,6 +168,8 @@ pub struct PhotoConfig {
     /// `"flux2_local" | "cull_only"`
     #[serde(default = "default_photo_engine")]
     pub engine: String,
+    #[serde(default)]
+    pub perf_mode: String,
     #[serde(default)]
     pub prompt: String,
     #[serde(default = "default_photo_strength")]

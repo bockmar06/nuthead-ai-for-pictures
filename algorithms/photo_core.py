@@ -95,7 +95,7 @@ def fingerprint(rgb):
     )
 
 
-def similar(a, b, seconds=20):
+def similar(a, b, seconds=35):
     # Missing capture time never silently substitutes filesystem copy time.
     if a.get("captured") is None or b.get("captured") is None:
         return False
@@ -108,13 +108,13 @@ def similar(a, b, seconds=20):
         return False
     h = sum(x != y for x, y in zip(a["fingerprint"]["hash"], b["fingerprint"]["hash"]))
     dist = np.abs(np.array(a["fingerprint"]["hist"]) - np.array(b["fingerprint"]["hist"])).sum() / 2.0
-    if h <= 14 and dist < 0.24:
+    if h <= 14 and dist < 0.26:
         return True
-    if dt <= 4.0 and h <= 36 and dist < 0.24:
+    if dt <= 6.0 and h <= 36 and dist < 0.28:
         return True
-    if dt <= 8.0 and h <= 24 and dist < 0.32:
+    if dt <= 12.0 and h <= 26 and dist < 0.34:
         return True
-    if h > 28:
+    if h > 30:
         return False
     fa, fb = a["fingerprint"], b["fingerprint"]
     if not fa.get("descriptors") or not fb.get("descriptors"):
@@ -122,21 +122,21 @@ def similar(a, b, seconds=20):
     da = np.frombuffer(bytes.fromhex(fa["descriptors"]), np.uint8).reshape(-1, 32)
     db = np.frombuffer(bytes.fromhex(fb["descriptors"]), np.uint8).reshape(-1, 32)
     pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(da, db, k=2)
-    matches = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.74 * p[1].distance]
-    if len(matches) < 20:
+    matches = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
+    if len(matches) < 18:
         return False
     pa = np.array([fa["keypoints"][m.queryIdx] for m in matches], np.float32)
     pb = np.array([fb["keypoints"][m.trainIdx] for m in matches], np.float32)
     matrix, inliers = cv2.estimateAffinePartial2D(
-        pa, pb, method=cv2.RANSAC, ransacReprojThreshold=0.015, maxIters=1000
+        pa, pb, method=cv2.RANSAC, ransacReprojThreshold=0.018, maxIters=1000
     )
-    if matrix is None or inliers.mean() < 0.50:
+    if matrix is None or inliers.mean() < 0.45:
         return False
     scale = float(np.sqrt(matrix[0, 0] ** 2 + matrix[0, 1] ** 2))
     rotation = abs(float(np.degrees(np.arctan2(matrix[1, 0], matrix[0, 0]))))
     selected = pa[inliers.ravel().astype(bool)]
     coverage = float(cv2.contourArea(cv2.convexHull(selected)))
-    return 0.84 < scale < 1.19 and rotation < 9.0 and np.linalg.norm(matrix[:, 2]) < 0.26 and coverage > 0.08
+    return 0.82 < scale < 1.22 and rotation < 10.0 and np.linalg.norm(matrix[:, 2]) < 0.32 and coverage > 0.05
 
 
 def group_and_select(

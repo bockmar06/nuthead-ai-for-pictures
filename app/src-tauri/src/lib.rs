@@ -500,12 +500,25 @@ fn get_legal_info() -> Value {
     })
 }
 
+
+#[tauri::command]
+fn set_photo_perf_mode(mode: String, output_dir: Option<String>) -> Result<String, String> {
+    photo::set_photo_perf_mode(&mode, output_dir.as_deref())
+}
+
+#[tauri::command]
+fn get_photo_perf_mode() -> Result<String, String> {
+    Ok(photo::get_photo_perf_mode())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
+            set_photo_perf_mode,
+            get_photo_perf_mode,
             pick_photo_sources,
             inspect_photo_sources_cmd,
             pick_folder,

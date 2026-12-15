@@ -235,6 +235,13 @@
               <div class="check-col">
                 <label class="check-pill"><input id="photo-allow-crop" type="checkbox" checked /> <span data-i18n="photoAllowCrop">Apply smart crop / straightening</span></label>
                 <label class="check-pill"><input id="photo-export-tiff" type="checkbox" /> <span data-i18n="photoExportTiff">Also export lossless 16-bit TIFF</span></label>
+                <div class="mt-10" style="display:flex;align-items:center;gap:10px;">
+                  <span class="muted-inline" data-i18n="photoPerfModeLabel">Workload (live):</span>
+                  <div class="chip-row" id="photo-perf-chips">
+                    <button type="button" class="chip-btn active" data-perf="normal" data-i18n="photoPerfNormal">Normal</button>
+                    <button type="button" class="chip-btn" data-perf="fast" data-i18n="photoPerfFast">Fast</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -321,7 +328,13 @@
           <h1 data-i18n="jobsHeading">Processing Jobs</h1>
           <p class="mode-desc" data-i18n="jobsSub">Live progress, runtime estimates, and exported output folders.</p>
         </div>
-        <button id="btn-new-from-jobs" type="button" class="btn-secondary" data-i18n="backToPipeline">← Photo Pipeline</button>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="chip-row" id="live-perf-chips">
+            <button type="button" class="chip-btn active" data-perf="normal" data-i18n="photoPerfNormal">Normal</button>
+            <button type="button" class="chip-btn" data-perf="fast" data-i18n="photoPerfFast">Fast</button>
+          </div>
+          <button id="btn-new-from-jobs" type="button" class="btn-secondary" data-i18n="backToPipeline">← Photo Pipeline</button>
+        </div>
       </div>
       <div id="jobs-list" class="jobs-list mt-14"></div>
     </div>

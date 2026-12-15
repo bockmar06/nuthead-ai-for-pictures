@@ -62,8 +62,44 @@ def get_system_idle_seconds() -> float:
     return 0.0
 
 
-def is_idle_turbo_allowed(idle_threshold: float = 60.0) -> tuple[bool, float, float]:
-    """Checks whether overlapping CPU/ANE rendering with the next Metal FLUX run is safe."""
+GLOBAL_PERF_MODE_FILE = Path.home() / "Library/Application Support/Nuthead AI/photo-perf-mode.json"
+
+
+def set_live_perf_mode(mode: str, work_dir: Path | None = None) -> str:
+    """Persists `normal` or `fast` performance mode globally and optionally per-project."""
+    norm = "fast" if str(mode or "").strip().lower() == "fast" else "normal"
+    payload = json.dumps({"mode": norm})
+    for target in [GLOBAL_PERF_MODE_FILE, (work_dir / "perf_mode.json") if work_dir is not None else None]:
+        if target is None:
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(payload, encoding="utf-8")
+            tmp.replace(target)
+        except Exception:
+            pass
+    return norm
+
+
+def get_live_perf_mode(work_dir: Path | None = None, default_mode: str = "normal") -> str:
+    """Reads live performance mode (`normal` | `fast`) so running projects switch immediately."""
+    env_m = os.environ.get("NUTHEAD_PHOTO_PERF_MODE", "").strip().lower()
+    if env_m in ("fast", "normal"):
+        return env_m
+    for cand in [(work_dir / "perf_mode.json") if work_dir is not None else None, GLOBAL_PERF_MODE_FILE]:
+        if cand is not None and cand.is_file():
+            try:
+                m = str(json.loads(cand.read_text(encoding="utf-8")).get("mode") or "").strip().lower()
+                if m in ("fast", "normal"):
+                    return m
+            except Exception:
+                pass
+    return "fast" if str(default_mode or "").strip().lower() == "fast" else "normal"
+
+
+def is_idle_turbo_allowed(idle_threshold: float = 60.0, work_dir: Path | None = None, default_mode: str = "normal") -> tuple[bool, float, float]:
+    """Returns whether parallel Metal FLUX + CPU/ANE overlap is enabled (`fast` live toggle + >=22 GB RAM)."""
     total_ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
     idle_sec = get_system_idle_seconds()
     override = os.environ.get("NUTHEAD_TURBO_PIPELINE", "").strip().lower()
@@ -71,7 +107,8 @@ def is_idle_turbo_allowed(idle_threshold: float = 60.0) -> tuple[bool, float, fl
         return True, idle_sec, total_ram_gb
     if override in ("0", "false", "no", "off"):
         return False, idle_sec, total_ram_gb
-    return (idle_sec >= float(idle_threshold) and total_ram_gb >= 22.0), idle_sec, total_ram_gb
+    mode = get_live_perf_mode(work_dir, default_mode=default_mode)
+    return (mode == "fast" and total_ram_gb >= 22.0), idle_sec, total_ram_gb
 
 
 def _is_en(req: dict[str, Any]) -> bool:
@@ -451,8 +488,11 @@ def prepare_and_cull(req: dict[str, Any]):
         engine_cull = str(req.get("engine") or "flux2_local")
         cull_start = 0.02 if engine_cull == "flux2_local" else 0.05
         cull_span = 0.04 if engine_cull == "flux2_local" else (0.30 if engine_cull == "mcp_two_stage" else 0.75)
-        turbo_ok, _, _ = is_idle_turbo_allowed(60.0)
-        cull_workers = min(4, max(2, (os.cpu_count() or 4) // 2)) if turbo_ok else 2
+        req_perf = str(req.get("perfMode") or "normal").strip().lower()
+        if req_perf in ("fast", "normal") and not (work_dir / "perf_mode.json").is_file():
+            set_live_perf_mode(req_perf, work_dir)
+        turbo_ok, _, _ = is_idle_turbo_allowed(60.0, work_dir=work_dir, default_mode=req_perf)
+        cull_workers = min(6, max(2, (os.cpu_count() or 4) - 2)) if turbo_ok else 2
         with ThreadPoolExecutor(max_workers=cull_workers) as pool:
             for i, rec in enumerate(pool.map(lambda e: analyze_for_culling(e, models_dir, raw_decode_bin, overrides_dir), filtered), 1):
                 records.append(rec)
@@ -512,7 +552,9 @@ def prepare_and_cull(req: dict[str, Any]):
 
             to_verify = [
                 rec for rec in records
-                if rec.get("selected") and (float(rec.get("iso") or 0.0) >= 2500.0 or float(rec.get("focus") or 0.0) < 0.095)
+                if rec.get("selected")
+                and (float(rec.get("iso") or 0.0) >= 2500.0 or float(rec.get("focus") or 0.0) < 0.085)
+                and (float(rec.get("focus") or 0.0) < 0.078 or float(rec.get("edge_steepness") or 0.0) < 1.32)
             ]
             v_total = len(to_verify)
             for v_idx, rec in enumerate(to_verify, 1):
@@ -837,7 +879,7 @@ def cmd_run(req: dict[str, Any]) -> None:
                 raise prod_exc
             assert q_idx == idx and ref_img is not None
 
-            turbo_now, _, _ = is_idle_turbo_allowed(60.0)
+            turbo_now, _, _ = is_idle_turbo_allowed(60.0, work_dir=work_dir, default_mode=str(req.get("perfMode") or "normal"))
             if idx < total and turbo_now:
                 next_gate.set()
 
