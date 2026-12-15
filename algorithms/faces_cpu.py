@@ -66,8 +66,8 @@ class FacesCPU:
 
     def analyze(self, linear, camera_jpeg=False):
         H, W = linear.shape[:2]
-        if camera_jpeg and max(H, W) > 3600:
-            sc_u = 3600.0 / max(H, W)
+        if camera_jpeg and max(H, W) > 7600:
+            sc_u = 7600.0 / max(H, W)
             linear = cv2.resize(
                 linear,
                 (max(1, round(W * sc_u)), max(1, round(H * sc_u))),
@@ -116,6 +116,9 @@ class FacesCPU:
             confidence = float(outputs[1].ravel()[0])
             confidence = float(1.0 / (1.0 + np.exp(-np.clip(confidence, -60.0, 60.0))))
             face_crop = region[y0 - py0 : y1 - py0, x0 - px0 : x1 - px0]
+            if max(face_crop.shape[:2]) > 360:
+                _sf = 360.0 / max(face_crop.shape[:2])
+                face_crop = cv2.resize(face_crop, (max(16, round(face_crop.shape[1] * _sf)), max(16, round(face_crop.shape[0] * _sf))), interpolation=cv2.INTER_AREA)
             f = dict(
                 box=[x0 / W, y0 / H, x1 / W, y1 / H],
                 area=bw * bh / (w * h),

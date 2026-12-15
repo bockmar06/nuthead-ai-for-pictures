@@ -1915,3 +1915,145 @@ def render_with_reference(
         grainSigma=round(grain_sigma, 3),
         elapsedSec=round(time.time() - t_start, 2),
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Stage 1.5: post-denoise native sharpness verification (runs BEFORE the expensive AI reference)
+# ---------------------------------------------------------------------------------------------
+FACE_MIN_FOCUS = 0.062
+FACE_MIN_G98 = 0.079
+SCENE_MIN_FOCUS = 0.042
+SCENE_MIN_G98 = 0.055
+SCENE_MIN_ST03 = 1.24
+
+
+def _sharp_metrics_u8(crop_u8: np.ndarray) -> dict[str, float]:
+    from photo_core import focus as _focus
+
+    if min(crop_u8.shape[:2]) < 16:
+        return {"foc": 0.0, "g98": 0.0, "st03": 0.0}
+    gray = cv2.cvtColor(crop_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    contrast = max(0.05, float(np.percentile(gray, 99) - np.percentile(gray, 1)))
+
+    def _gm(img):
+        dx = cv2.Sobel(img, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+        dy = cv2.Sobel(img, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+        return np.sqrt(dx * dx + dy * dy)
+
+    g0 = _gm(gray)
+    g3 = _gm(cv2.GaussianBlur(gray, (0, 0), 3.2))
+    m = g3 >= max(0.006, float(np.percentile(g3, 94)))
+    st03 = float(np.median(g0[m] / (g3[m] + 1e-4))) if int(m.sum()) >= 8 else 0.0
+    return {"foc": float(_focus(crop_u8)), "g98": float(np.percentile(g0, 98)) / contrast, "st03": st03}
+
+
+def _co_primary_faces(boxes: list[Any], limit: int = 4) -> list[Any]:
+    if not boxes:
+        return []
+    areas = [float(b[2]) * float(b[3]) for b in boxes]
+    mx = max(areas)
+    keep = sorted([(a, b) for a, b in zip(areas, boxes) if a >= 0.15 * mx], key=lambda t: -t[0])[:limit]
+    return [b for _, b in keep]
+
+
+def _focal_peak_center(ov_u8: np.ndarray) -> tuple[int, int]:
+    g = cv2.cvtColor(ov_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    lap = np.abs(cv2.Laplacian(cv2.GaussianBlur(g, (0, 0), 0.7), cv2.CV_32F, ksize=3))
+    sm = cv2.blur(lap, (80, 80))
+    my, mx = np.unravel_index(int(np.argmax(sm)), sm.shape)
+    return int(mx), int(my)
+
+
+def _judge(mode: str, vals: list[dict[str, float]]) -> tuple[bool, dict[str, float]]:
+    if mode == "face":
+        best = {k: max(v[k] for v in vals) for k in ("foc", "g98", "st03")}
+        return (best["foc"] >= FACE_MIN_FOCUS and best["g98"] >= FACE_MIN_G98), best
+    best = vals[0]
+    return (best["foc"] >= SCENE_MIN_FOCUS and best["g98"] >= SCENE_MIN_G98 and best["st03"] >= SCENE_MIN_ST03), best
+
+
+def measure_denoised_sharpness_rgb(rgb_u8: np.ndarray) -> dict[str, Any]:
+    """Same face/scene sharpness math, applied to an already denoised/exported RGB image."""
+    H, W = rgb_u8.shape[:2]
+    sc = min(1.0, 1600.0 / max(H, W))
+    ov = cv2.resize(rgb_u8, (max(1, round(W * sc)), max(1, round(H * sc))), interpolation=cv2.INTER_AREA)
+    faces = _co_primary_faces(_detect_yunet_faces(ov, min_area=400, score_threshold=0.72))
+    vals = []
+    if faces:
+        for fx, fy, fw, fh in faces:
+            x0, y0 = max(0, int(fx / sc)), max(0, int(fy / sc))
+            x1, y1 = min(W, int((fx + fw) / sc)), min(H, int((fy + fh) / sc))
+            fc = rgb_u8[y0:y1, x0:x1]
+            if max(fc.shape[:2]) > 360:
+                k = 360.0 / max(fc.shape[:2])
+                fc = cv2.resize(fc, (max(16, round(fc.shape[1] * k)), max(16, round(fc.shape[0] * k))), interpolation=cv2.INTER_AREA)
+            vals.append(_sharp_metrics_u8(fc))
+        keep, best = _judge("face", vals)
+        return {"keep": keep, "mode": "face", "faces": len(faces), **best}
+    cx, cy = _focal_peak_center(ov)
+    cx, cy = int(cx / sc), int(cy / sc)
+    tx0, ty0 = max(0, min(W - 512, cx - 256)), max(0, min(H - 512, cy - 256))
+    keep, best = _judge("scene", [_sharp_metrics_u8(rgb_u8[ty0:ty0 + 512, tx0:tx0 + 512])])
+    return {"keep": keep, "mode": "scene", "faces": 0, **best}
+
+
+def verify_sharpness_post_denoise(
+    raw_path: Path,
+    denoise_bin: Path | None = None,
+    denoise_model: Path | None = None,
+    raw_decode_bin: Path | None = None,
+    overrides_dir: Path | None = None,
+    exif_iso: float = 0.0,
+) -> dict[str, Any]:
+    """Denoise only the face (or focal-plane) tile with SCUNet (~3 s) and judge real sharpness.
+
+    Skips instantly for clean captures. If no denoiser is available it falls back to OpenCV NLM.
+    """
+    lin16 = develop_raw_linear_u16(raw_path, half=False, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir)
+    H, W = lin16.shape[:2]
+    sc = min(1.0, 1600.0 / max(H, W))
+    ov_lin = cv2.resize(lin16, (max(1, round(W * sc)), max(1, round(H * sc))), interpolation=cv2.INTER_AREA).astype(np.float32) / 65535.0
+    params = fit_linear_precondition_params(ov_lin)
+    noise = measure_sensor_noise(lin16, params, 1.0)
+    if float(exif_iso) < 2500.0 and float(noise.get("noiseIndex", 0.0)) < 1.2:
+        return {"keep": True, "mode": "clean_skip", "noiseIndex": float(noise.get("noiseIndex", 0.0))}
+    ov_u8 = np.uint8(np.round(np.clip(apply_linear_precondition(ov_lin, params), 0, 1) * 255.0))
+    bin_p = find_photo_denoise_bin(denoise_bin)
+    mdl_p = find_photo_denoise_model(denoise_model)
+
+    def _clean_tile(lin_crop: np.ndarray) -> np.ndarray:
+        pre = apply_linear_precondition(lin_crop, params)
+        u16 = np.uint16(np.round(np.clip(pre, 0, 1) * 65535.0))
+        if bin_p is not None and mdl_p is not None:
+            cln, _ = _run_coreml_pre_denoise(u16, max(float(exif_iso), 6400.0), bin_p, mdl_p, texture_keep=0.0)
+            if cln is not None:
+                return (cln >> 8).astype(np.uint8)
+        u8 = (u16 >> 8).astype(np.uint8)
+        return cv2.fastNlMeansDenoisingColored(u8, None, 10, 10, 5, 11)
+
+    faces = _co_primary_faces(_detect_yunet_faces(ov_u8, min_area=400, score_threshold=0.72))
+    vals = []
+    if faces:
+        for fx, fy, fw, fh in faces:
+            x0, y0 = max(0, int(fx / sc)), max(0, int(fy / sc))
+            x1, y1 = min(W, int((fx + fw) / sc)), min(H, int((fy + fh) / sc))
+            fw_, fh_ = max(16, x1 - x0), max(16, y1 - y0)
+            pad = int(max(fw_, fh_) * 0.25)
+            px0, py0, px1, py1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
+            crop = lin16[py0:py1, px0:px1].astype(np.float32) / 65535.0
+            ch, cw = crop.shape[:2]
+            fx0, fy0, fx1, fy1 = x0 - px0, y0 - py0, x1 - px0, y1 - py0
+            k = min(1.0, 360.0 / max(fw_, fh_), 512.0 / max(cw, ch))
+            if k < 1.0:
+                crop = cv2.resize(crop, (max(32, round(cw * k)), max(32, round(ch * k))), interpolation=cv2.INTER_AREA)
+                fx0, fy0, fx1, fy1 = (round(v * k) for v in (fx0, fy0, fx1, fy1))
+            cln = _clean_tile(crop)
+            vals.append(_sharp_metrics_u8(cln[max(0, fy0):fy1, max(0, fx0):fx1]))
+        keep, best = _judge("face", vals)
+        return {"keep": keep, "mode": "face", "faces": len(faces), **best}
+    cx, cy = _focal_peak_center(ov_u8)
+    cx, cy = int(cx / sc), int(cy / sc)
+    tx0, ty0 = max(0, min(W - 512, cx - 256)), max(0, min(H - 512, cy - 256))
+    cln = _clean_tile(lin16[ty0:ty0 + 512, tx0:tx0 + 512].astype(np.float32) / 65535.0)
+    keep, best = _judge("scene", [_sharp_metrics_u8(cln)])
+    return {"keep": keep, "mode": "scene", "faces": 0, **best}

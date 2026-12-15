@@ -10,7 +10,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
+import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -37,7 +40,38 @@ from raw_compat import (
 )
 from photo_core import choose_edit, edge_steepness, fingerprint, focus, group_and_select, tone
 from local_gen import DEFAULT_EDIT_PROMPT, fast_local_grade, find_sd_cli, generate_flux2_reference, resolve_flux2_files
-from reference_grade import prepare_basis_preview, render_with_reference
+from reference_grade import prepare_basis_preview, render_with_reference, verify_sharpness_post_denoise
+
+
+def get_system_idle_seconds() -> float:
+    """Returns seconds since last user keyboard/mouse/trackpad input on macOS (0.0 on error/other OS)."""
+    if sys.platform != "darwin":
+        return 0.0
+    try:
+        res = subprocess.run(
+            ["ioreg", "-c", "IOHIDSystem"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
+        m = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', res.stdout)
+        if m:
+            return max(0.0, int(m.group(1)) / 1_000_000_000.0)
+    except Exception:
+        pass
+    return 0.0
+
+
+def is_idle_turbo_allowed(idle_threshold: float = 60.0) -> tuple[bool, float, float]:
+    """Checks whether overlapping CPU/ANE rendering with the next Metal FLUX run is safe."""
+    total_ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
+    idle_sec = get_system_idle_seconds()
+    override = os.environ.get("NUTHEAD_TURBO_PIPELINE", "").strip().lower()
+    if override in ("1", "true", "yes", "on"):
+        return True, idle_sec, total_ram_gb
+    if override in ("0", "false", "no", "off"):
+        return False, idle_sec, total_ram_gb
+    return (idle_sec >= float(idle_threshold) and total_ram_gb >= 22.0), idle_sec, total_ram_gb
 
 
 def _is_en(req: dict[str, Any]) -> bool:
@@ -417,7 +451,9 @@ def prepare_and_cull(req: dict[str, Any]):
         engine_cull = str(req.get("engine") or "flux2_local")
         cull_start = 0.02 if engine_cull == "flux2_local" else 0.05
         cull_span = 0.04 if engine_cull == "flux2_local" else (0.30 if engine_cull == "mcp_two_stage" else 0.75)
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        turbo_ok, _, _ = is_idle_turbo_allowed(60.0)
+        cull_workers = min(4, max(2, (os.cpu_count() or 4) // 2)) if turbo_ok else 2
+        with ThreadPoolExecutor(max_workers=cull_workers) as pool:
             for i, rec in enumerate(pool.map(lambda e: analyze_for_culling(e, models_dir, raw_decode_bin, overrides_dir), filtered), 1):
                 records.append(rec)
                 emit({
@@ -432,9 +468,9 @@ def prepare_and_cull(req: dict[str, Any]):
                 })
 
         sensitivity = str(culling.get("sensitivity", "balanced"))
-        min_focus_map = {"soft": 0.052, "balanced": 0.060, "strict": 0.068}
+        min_focus_map = {"soft": 0.048, "balanced": 0.054, "strict": 0.062}
         min_stp_face_map = {"soft": 1.12, "balanced": 1.18, "strict": 1.22}
-        min_stp_scene_map = {"soft": 1.68, "balanced": 1.78, "strict": 1.88}
+        min_stp_scene_map = {"soft": 1.72, "balanced": 1.84, "strict": 1.94}
         raw_min_focus = float(culling.get("minFocus", 0.0) or 0.0)
         # Guard against stale/uncalibrated legacy UI values (> 0.25 would reject almost all real camera photos)
         if raw_min_focus > 0.25:
@@ -447,11 +483,11 @@ def prepare_and_cull(req: dict[str, Any]):
         elif raw_min_focus > 0.0:
             min_focus = raw_min_focus
             min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
-            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.78)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.84)
         else:
-            min_focus = min_focus_map.get(sensitivity, 0.060)
+            min_focus = min_focus_map.get(sensitivity, 0.054)
             min_stp_face = min_stp_face_map.get(sensitivity, 1.18)
-            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.78)
+            min_stp_scene = min_stp_scene_map.get(sensitivity, 1.84)
 
         group_and_select(
             records,
@@ -462,6 +498,77 @@ def prepare_and_cull(req: dict[str, Any]):
             min_steepness_face=min_stp_face,
             min_steepness_scene=min_stp_scene,
         )
+
+        # Stage 1.5: Post-denoise native sharpness verification for noisy/borderline selected candidates
+        if drop_blurry and records:
+            denoise_bin_cull = req.get("denoiseBin")
+            denoise_model_cull = req.get("denoiseModel")
+            drop_blinks_flag = bool(culling.get("dropBlinks", True))
+            msg_post_blur = "Dropped (blurry after denoise)" if en else "Aussortiert (unscharf nach Entrauschen)"
+            groups_by_id: dict[int, list[dict[str, Any]]] = {}
+            for rec in records:
+                groups_by_id.setdefault(int(rec.get("group") or 0), []).append(rec)
+
+            to_verify = [
+                rec for rec in records
+                if rec.get("selected") and (float(rec.get("iso") or 0.0) >= 2500.0 or float(rec.get("focus") or 0.0) < 0.095)
+            ]
+            v_total = len(to_verify)
+            for v_idx, rec in enumerate(to_verify, 1):
+                emit({
+                    "type": "progress",
+                    "progress": cull_start + cull_span * 0.92,
+                    "stage": "photo_cull",
+                    "message": (
+                        f"Verifying sharpness after denoising ({v_idx}/{v_total}): {Path(rec['path']).name}"
+                        if en
+                        else f"Prüfe Schärfe nach Entrauschen ({v_idx}/{v_total}): {Path(rec['path']).name}"
+                    ),
+                })
+                res_pd = verify_sharpness_post_denoise(
+                    Path(rec["path"]),
+                    denoise_bin=Path(denoise_bin_cull) if denoise_bin_cull else None,
+                    denoise_model=Path(denoise_model_cull) if denoise_model_cull else None,
+                    raw_decode_bin=raw_decode_bin,
+                    overrides_dir=overrides_dir,
+                    exif_iso=float(rec.get("iso") or 0.0),
+                )
+                rec["postDenoiseSharpness"] = res_pd
+                if not res_pd.get("keep", True):
+                    rec["selected"] = False
+                    rec["cullTag"] = "blurry"
+                    rec["reason"] = msg_post_blur
+                    # Burst runner-up promotion: test remaining non-blink alternatives in the same burst group
+                    gid = int(rec.get("group") or 0)
+                    alts = sorted(
+                        [
+                            a for a in groups_by_id.get(gid, [])
+                            if a is not rec
+                            and not a.get("selected")
+                            and a.get("cullTag") != "blurry"
+                            and (not drop_blinks_flag or a.get("cullTag") != "blink")
+                        ],
+                        key=lambda a: (a.get("score") or 0.0, a.get("id") or ""),
+                        reverse=True,
+                    )
+                    for alt in alts:
+                        alt_pd = verify_sharpness_post_denoise(
+                            Path(alt["path"]),
+                            denoise_bin=Path(denoise_bin_cull) if denoise_bin_cull else None,
+                            denoise_model=Path(denoise_model_cull) if denoise_model_cull else None,
+                            raw_decode_bin=raw_decode_bin,
+                            overrides_dir=overrides_dir,
+                            exif_iso=float(alt.get("iso") or 0.0),
+                        )
+                        alt["postDenoiseSharpness"] = alt_pd
+                        if alt_pd.get("keep", True):
+                            alt["selected"] = True
+                            alt["cullTag"] = "kept_best"
+                            alt["reason"] = "Best rated in burst" if en else "Beste Bewertung der ähnlichen Serie"
+                            break
+                        alt["cullTag"] = "blurry"
+                        alt["reason"] = msg_post_blur
+
         # Never end up with 0 photos if strict thresholds dropped an entire set without bursts
         if not any(r["selected"] for r in records) and records:
             best_overall = max(records, key=lambda r: r["score"])
@@ -668,16 +775,43 @@ def cmd_run(req: dict[str, Any]) -> None:
     total = len(selected)
     item_secs: list[float] = []
 
-    for idx, r in enumerate(selected, 1):
-        t_item0 = time.time()
-        src = Path(r["path"])
-        stem = r["targetStem"]
-        out_jpg = out_dir / f"{stem}.jpg"
-        out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
-        recent = sorted(item_secs[-12:])
-        avg_sec = float(recent[len(recent) // 2]) if recent else None
+    if engine == "flux2_local" and total >= 2:
+        # Adaptive 2-stage producer-consumer pipeline:
+        # Overlaps Metal FLUX(idx+1) with CPU/ANE render_with_reference(idx) ONLY when system is idle (>=60s) & RAM >= 22 GB.
+        ref_queue: queue.Queue[tuple[int, Path | None, BaseException | None]] = queue.Queue(maxsize=1)
+        next_gate = threading.Event()
+        next_gate.set()  # Item 1 starts immediately
 
-        if engine == "flux2_local":
+        def _flux_producer() -> None:
+            for p_idx, rec_p in enumerate(selected, 1):
+                next_gate.wait()
+                next_gate.clear()
+                try:
+                    ref_p = generate_flux2_reference(
+                        Path(rec_p["path"]),
+                        work_dir / "refs",
+                        prompt,
+                        model_dir=model_dir,
+                        sd_cli_bin=sd_cli_bin,
+                        raw_decode_bin=raw_decode_bin,
+                        overrides_dir=overrides_dir,
+                    )
+                    ref_queue.put((p_idx, ref_p, None))
+                except BaseException as exc:
+                    ref_queue.put((p_idx, None, exc))
+                    return
+
+        prod_thread = threading.Thread(target=_flux_producer, name="flux-producer", daemon=True)
+        prod_thread.start()
+
+        for idx, r in enumerate(selected, 1):
+            t_item0 = time.time()
+            src = Path(r["path"])
+            stem = r["targetStem"]
+            out_jpg = out_dir / f"{stem}.jpg"
+            out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
+            recent = sorted(item_secs[-12:])
+            avg_sec = float(recent[len(recent) // 2]) if recent else None
             per_span = 0.925 / max(1, total)
             base_prog = 0.06 + 0.925 * ((idx - 1) / max(1, total))
             ev_gen: dict[str, Any] = {
@@ -696,15 +830,16 @@ def cmd_run(req: dict[str, Any]) -> None:
             if avg_sec is not None:
                 ev_gen["avgItemSec"] = round(avg_sec, 2)
             emit(ev_gen)
-            ref_img = generate_flux2_reference(
-                src,
-                work_dir / "refs",
-                prompt,
-                model_dir=model_dir,
-                sd_cli_bin=sd_cli_bin,
-                raw_decode_bin=raw_decode_bin,
-                overrides_dir=overrides_dir,
-            )
+
+            q_idx, ref_img, prod_exc = ref_queue.get()
+            if prod_exc is not None:
+                raise prod_exc
+            assert q_idx == idx and ref_img is not None
+
+            turbo_now, _, _ = is_idle_turbo_allowed(60.0)
+            if idx < total and turbo_now:
+                next_gate.set()
+
             prog_cb = _make_grade_progress_cb(
                 idx,
                 total,
@@ -729,39 +864,116 @@ def cmd_run(req: dict[str, Any]) -> None:
                 denoise_model=denoise_model,
                 progress_cb=prog_cb,
             )
+            if idx < total and not turbo_now:
+                next_gate.set()
+
             if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
                 warnings.append(
                     f"{src.name}: Crop ignored ({res['registration']['fallback']})"
                     if en
                     else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
                 )
-        else:
-            per_span = 0.185 / max(1, total)
-            base_prog = 0.80 + 0.185 * ((idx - 1) / max(1, total))
-            dst_name = f"{stem}{src.suffix}"
-            ev_cp: dict[str, Any] = {
-                "type": "progress",
-                "progress": base_prog,
-                "stage": "photo_copy",
-                "message": (
-                    f"Copying selection ({idx}/{total}): {src.name} → {dst_name}"
-                    if en
-                    else f"Kopiere Auswahl ({idx}/{total}): {src.name} → {dst_name}"
-                ),
-                "itemIndex": idx,
-                "itemTotal": total,
-                "itemSubFrac": 0.0,
-            }
-            if avg_sec is not None:
-                ev_cp["avgItemSec"] = round(avg_sec, 2)
-            emit(ev_cp)
-            res = cull_only_copy(src, out_dir, stem)
+            item_secs.append(max(0.05, time.time() - t_item0))
+            res["index"] = idx - 1
+            res["sourcePath"] = str(src)
+            res["captureText"] = r.get("captureText")
+            results.append(res)
+        prod_thread.join(timeout=5.0)
+    else:
+        for idx, r in enumerate(selected, 1):
+            t_item0 = time.time()
+            src = Path(r["path"])
+            stem = r["targetStem"]
+            out_jpg = out_dir / f"{stem}.jpg"
+            out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
+            recent = sorted(item_secs[-12:])
+            avg_sec = float(recent[len(recent) // 2]) if recent else None
 
-        item_secs.append(max(0.05, time.time() - t_item0))
-        res["index"] = idx - 1
-        res["sourcePath"] = str(src)
-        res["captureText"] = r.get("captureText")
-        results.append(res)
+            if engine == "flux2_local":
+                per_span = 0.925 / max(1, total)
+                base_prog = 0.06 + 0.925 * ((idx - 1) / max(1, total))
+                ev_gen = {
+                    "type": "progress",
+                    "progress": base_prog,
+                    "stage": "photo_gen",
+                    "message": (
+                        f"AI reference ({idx}/{total}): {src.name} → {out_jpg.name}"
+                        if en
+                        else f"KI-Referenz ({idx}/{total}): {src.name} → {out_jpg.name}"
+                    ),
+                    "itemIndex": idx,
+                    "itemTotal": total,
+                    "itemSubFrac": 0.0,
+                }
+                if avg_sec is not None:
+                    ev_gen["avgItemSec"] = round(avg_sec, 2)
+                emit(ev_gen)
+                ref_img = generate_flux2_reference(
+                    src,
+                    work_dir / "refs",
+                    prompt,
+                    model_dir=model_dir,
+                    sd_cli_bin=sd_cli_bin,
+                    raw_decode_bin=raw_decode_bin,
+                    overrides_dir=overrides_dir,
+                )
+                prog_cb = _make_grade_progress_cb(
+                    idx,
+                    total,
+                    out_jpg.name,
+                    base_prog + 0.30 * per_span,
+                    0.70 * per_span,
+                    en,
+                    avg_item_sec=avg_sec,
+                    sub_base=0.30,
+                )
+                res = render_with_reference(
+                    src,
+                    ref_img,
+                    out_jpg,
+                    output_tiff=out_tiff,
+                    strength=strength,
+                    allow_crop=allow_crop,
+                    raw_decode_bin=raw_decode_bin,
+                    overrides_dir=overrides_dir,
+                    vision_masks_bin=vision_masks_bin,
+                    denoise_bin=denoise_bin,
+                    denoise_model=denoise_model,
+                    progress_cb=prog_cb,
+                )
+                if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
+                    warnings.append(
+                        f"{src.name}: Crop ignored ({res['registration']['fallback']})"
+                        if en
+                        else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
+                    )
+            else:
+                per_span = 0.185 / max(1, total)
+                base_prog = 0.80 + 0.185 * ((idx - 1) / max(1, total))
+                dst_name = f"{stem}{src.suffix}"
+                ev_cp: dict[str, Any] = {
+                    "type": "progress",
+                    "progress": base_prog,
+                    "stage": "photo_copy",
+                    "message": (
+                        f"Copying selection ({idx}/{total}): {src.name} → {dst_name}"
+                        if en
+                        else f"Kopiere Auswahl ({idx}/{total}): {src.name} → {dst_name}"
+                    ),
+                    "itemIndex": idx,
+                    "itemTotal": total,
+                    "itemSubFrac": 0.0,
+                }
+                if avg_sec is not None:
+                    ev_cp["avgItemSec"] = round(avg_sec, 2)
+                emit(ev_cp)
+                res = cull_only_copy(src, out_dir, stem)
+
+            item_secs.append(max(0.05, time.time() - t_item0))
+            res["index"] = idx - 1
+            res["sourcePath"] = str(src)
+            res["captureText"] = r.get("captureText")
+            results.append(res)
 
     write_final_report(out_dir, records, results, warnings, en=en)
     emit({

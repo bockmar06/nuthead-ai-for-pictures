@@ -49,16 +49,16 @@ Once the `1024 px` AI Color Guide exists, the pipeline returns directly to your 
 
 ![Curves, Color Spread, Skin Safety Check, Highlights and Pre-LUT Noise Gate](paper/figures/fig6_curves_skin_and_denoise.jpg)
 
-### 4. Supporting Automated Culling (Summary)
-Before grading runs, automated pre-filtering removes blurry/shaken shots (`edge_steepness` ratio of `grad(0.5)/grad(2.8)` catches small-face motion blur and shallow-DoF bokeh misses), filters closed eyes using geometric Eye Aspect Ratio + look-down-safe blendshapes, and deduplicates bursts via grayscale ORB + RANSAC alignment (immune to RAW-vs-JPEG color shifts) with open-eye preference inside matching series.
+### 4. Supporting Automated Culling & Idle-Aware Execution (Summary)
+Before grading runs, automated **two-stage culling** first filters obvious blur/shaken shots (`edge_steepness` ratio of `grad(0.5)/grad(2.8)`), closed eyes (Eye Aspect Ratio + look-down-safe blendshapes), and bursts via grayscale ORB + RANSAC alignment with open-eye preference. Any noisy or borderline winner (`ISO >= 2500` or borderline focus) then undergoes a fast **post-denoise 1:1 sharpness verification** (`verify_sharpness_post_denoise`: 1-tile CoreML `SCUNet` on the native face or focal-plane patch in ~3 s) before invoking `FLUX.2`, automatically promoting sharp burst alternatives if a frame was only artificially sharpened by sensor noise. During batch execution, an **idle-aware 2-stage pipeline** overlaps `FLUX.2` oracle generation on the GPU with full-resolution RAW grading on CPU/ANE only when desktop input has been idle (`>= 60 s`, `>= 22 GB` RAM), falling back seamlessly to quiet sequential execution during active user work.
 
 ---
 
-## Verified 13-Scene Sony RAW Benchmark (`v1.2.1` Engine)
+## Verified 13-Scene Sony RAW Benchmark (`v1.2.2` Engine)
 
 Across 13 full-resolution Sony ARW scenes (`ILCE-7M4`, `ILCE-7SM3`, `ILCE-7M3`, `ILCE-6500`; `ISO 100–12,800`, 12–33 MP):
 
-| Metric | Measured Result (`v1.2.1` Engine) |
+| Metric | Measured Result (`v1.2.2` Engine) |
 |---|---|
 | Synthesized geometry / fake grain | **0.0%** (100% native 16-bit pixels + genuine RAW luma residual) |
 | Color fidelity vs. AI oracle ($n = 13$) | **Mean Foreground $\Delta E_{76} = 3.98$** · **Overall $\Delta E_{76} = 4.05$** |
