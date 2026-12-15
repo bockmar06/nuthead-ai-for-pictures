@@ -1967,14 +1967,13 @@ def _focal_peak_center(ov_u8: np.ndarray) -> tuple[int, int]:
 def _judge(mode: str, vals: list[dict[str, float]]) -> tuple[bool, dict[str, float]]:
     if mode == "face":
         best = {k: max(v[k] for v in vals) for k in ("foc", "g98", "st03")}
-        med_foc = float(np.median([v["foc"] for v in vals]))
-        med_g98 = float(np.median([v["g98"] for v in vals]))
-        ok = (
-            best["foc"] >= FACE_MIN_FOCUS
-            and best["g98"] >= FACE_MIN_G98
-            and med_foc >= 0.064
-            and med_g98 >= 0.082
-        )
+        ok = best["foc"] >= FACE_MIN_FOCUS and best["g98"] >= FACE_MIN_G98
+        if ok and best["foc"] < 0.082:
+            mx_a = max(float(v.get("area", 1.0)) for v in vals)
+            pri = [v for v in vals if float(v.get("area", 1.0)) >= 0.65 * mx_a]
+            if len(pri) >= 2:
+                if float(np.median([v["foc"] for v in pri])) < 0.064 or float(np.median([v["g98"] for v in pri])) < 0.082:
+                    ok = False
         return ok, best
     best = vals[0]
     return (best["foc"] >= SCENE_MIN_FOCUS and best["g98"] >= SCENE_MIN_G98 and best["st03"] >= SCENE_MIN_ST03), best
@@ -1995,7 +1994,7 @@ def measure_denoised_sharpness_rgb(rgb_u8: np.ndarray) -> dict[str, Any]:
             if max(fc.shape[:2]) > 360:
                 k = 360.0 / max(fc.shape[:2])
                 fc = cv2.resize(fc, (max(16, round(fc.shape[1] * k)), max(16, round(fc.shape[0] * k))), interpolation=cv2.INTER_AREA)
-            vals.append(_sharp_metrics_u8(fc))
+            vals.append({**_sharp_metrics_u8(fc), "area": float(fw * fh)})
         keep, best = _judge("face", vals)
         return {"keep": keep, "mode": "face", "faces": len(faces), **best}
     cx, cy = _focal_peak_center(ov)
@@ -2056,7 +2055,7 @@ def verify_sharpness_post_denoise(
                 crop = cv2.resize(crop, (max(32, round(cw * k)), max(32, round(ch * k))), interpolation=cv2.INTER_AREA)
                 fx0, fy0, fx1, fy1 = (round(v * k) for v in (fx0, fy0, fx1, fy1))
             cln = _clean_tile(crop)
-            vals.append(_sharp_metrics_u8(cln[max(0, fy0):fy1, max(0, fx0):fx1]))
+            vals.append({**_sharp_metrics_u8(cln[max(0, fy0):fy1, max(0, fx0):fx1]), "area": float(fw * fh)})
         keep, best = _judge("face", vals)
         return {"keep": keep, "mode": "face", "faces": len(faces), **best}
     cx, cy = _focal_peak_center(ov_u8)
