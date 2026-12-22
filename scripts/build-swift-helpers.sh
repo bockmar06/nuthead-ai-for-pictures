@@ -18,7 +18,7 @@ swiftc "${MACOS_FLAGS[@]}" \
 echo "[swift] Building nuthead-vision-masks..."
 swiftc "${MACOS_FLAGS[@]}" \
   "$SWIFT_DIR/vision_masks.swift" \
-  -framework Vision -framework CoreImage -framework AppKit -framework Foundation \
+  -framework Vision -framework CoreML -framework CoreImage -framework AppKit -framework Foundation \
   -o "$OUT_BIN/nuthead-vision-masks"
 
 echo "[swift] Building nuthead-raw-decode..."

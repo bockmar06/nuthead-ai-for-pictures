@@ -1,14 +1,15 @@
-Nuthead AI for Pictures — RAW Neural-Reference Transfer Research & Implementation
+Nuthead AI for Pictures — Local RAW Culling & Automatic Color Correction
 Copyright (c) 2026 Mario Bock (Independent Researcher)
 Licensed under the Apache License, Version 2.0 (see LICENSE)
 Repository: https://github.com/bockmar06/nuthead-ai-for-pictures
+AutoLUT v4 Model: https://github.com/bockmar06/autolut
 Full Suite: https://bewegtbild-bock.de/nuthead-ai
 
-PROMINENT USER-INTERFACE ATTRIBUTION NOTICE (Apache-2.0 Section 4(d)):
+PROMINENT USER-INTERFACE ATTRIBUTION NOTICE (Apache-2.0 Section 4(d) & AutoLUT License):
 Any graphical or interactive application, plugin, or service incorporating or
 building upon these algorithms may be used commercially, and MUST display a
 clear, legible, unobscured credit directly inside the UI view where the user
 enables, configures, or triggers the algorithm:
 
-  with algorithm by Mario Bock
+  Color correction with AutoLUT by Mario Bock
   (https://github.com/bockmar06/nuthead-ai-for-pictures)

@@ -14,8 +14,8 @@ forth in the accompanying NOTICE file and Section 4(d) Addendum below:
   Commercial and non-commercial use, modification, and redistribution are
   permitted under Apache License 2.0. Whenever You distribute, host, or expose
   any graphical or interactive product, plugin, web service, or application
-  that incorporates or executes Mario Bock's RAW Neural-Reference Transfer
-  algorithms, You MUST retain the copyright/NOTICE attributions AND display a
+  that incorporates or executes Mario Bock's RAW culling and AutoLUT color
+  correction algorithms, You MUST retain the copyright/NOTICE attributions AND display a
   clear, legible, unobscured visual credit reading:
 
       with algorithm by Mario Bock

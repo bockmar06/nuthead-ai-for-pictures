@@ -1,5 +1,5 @@
 //! Standalone photo backend: RAW decode/probe, burst/blink/sharpness culling,
-//! FLUX.2-klein-4B + SCUNet CoreML + piecewise 65^3 CIE Lab reference transfer,
+//! colour grading with the bundled AutoLUT model (65^3 LUTs) + SCUNet CoreML denoising,
 //! click-only RAW support updates, and runtime ETA learning.
 
 use std::collections::{BTreeMap, HashSet};
@@ -20,27 +20,23 @@ use crate::settings;
 
 pub type JobProgressFn = Arc<dyn Fn(ProgressEvent) + Send + Sync>;
 
-pub const FLUX2_DIFFUSION_FILE: &str = "flux-2-klein-4b-Q4_0.gguf";
-pub const FLUX2_LLM_FILE: &str = "Qwen3-4B-Q4_K_M.gguf";
-pub const FLUX2_VAE_FILE: &str = "flux2-vae.safetensors";
+/// Cull + colour grade with the bundled LUT model.
+pub const ENGINE_LUT: &str = "autolut_local";
+pub const ENGINE_CULL: &str = "cull_only";
+const LUT_MODEL_FILES: [&str; 2] = ["autolut_v4_base_fp16.onnx", "autolut_v4_small_fp16.onnx"];
+/// First guess per photo on an M1 Max: everything but denoising, and denoising. Learned per Mac afterwards.
+const SECS_PER_PHOTO: f64 = 10.0;
+const SECS_PER_DENOISE: f64 = 70.0;
+/// Share of RAW photos expected to need denoising; the running job replaces it with the ISO values.
+const EXPECTED_DENOISE_SHARE: f64 = 0.45;
 
-const FLUX2_COMPONENTS: [(&str, &str, u64); 3] = [
-    (
-        FLUX2_DIFFUSION_FILE,
-        "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/main/flux-2-klein-4b-Q4_0.gguf",
-        1_000_000_000,
-    ),
-    (
-        FLUX2_LLM_FILE,
-        "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
-        1_000_000_000,
-    ),
-    (
-        FLUX2_VAE_FILE,
-        "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/main/vae/diffusion_pytorch_model.safetensors",
-        50_000_000,
-    ),
-];
+/// Map legacy or empty engine names to AutoLUT color correction.
+pub fn normalize_engine(name: &str) -> &'static str {
+    match name {
+        ENGINE_CULL => ENGINE_CULL,
+        _ => ENGINE_LUT,
+    }
+}
 
 // ==================== RESOURCE LOCATORS ====================
 
@@ -121,14 +117,14 @@ impl Ewma {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct PhotoEtaStats {
-    flux_speed: Ewma,
+    lut_speed: Ewma,
     cull_speed: Ewma,
 }
 
 impl Default for PhotoEtaStats {
     fn default() -> Self {
         Self {
-            flux_speed: Ewma::seed(1.0),
+            lut_speed: Ewma::seed(1.0),
             cull_speed: Ewma::seed(1.0),
         }
     }
@@ -163,8 +159,8 @@ fn save_eta_stats(st: &PhotoEtaStats) {
 
 pub fn photo_speed(engine: &str) -> f64 {
     let guard = ETA_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let val = if engine == "flux2_local" {
-        guard.flux_speed.value
+    let val = if normalize_engine(engine) == ENGINE_LUT {
+        guard.lut_speed.value
     } else {
         guard.cull_speed.value
     };
@@ -177,8 +173,8 @@ pub fn learn_photo_speed(engine: &str, actual_secs: f64, unscaled_secs: f64) {
     }
     let ratio = (actual_secs / unscaled_secs).clamp(0.25, 4.0);
     let mut guard = ETA_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if engine == "flux2_local" {
-        guard.flux_speed.add(ratio);
+    if normalize_engine(engine) == ENGINE_LUT {
+        guard.lut_speed.add(ratio);
     } else {
         guard.cull_speed.add(ratio);
     }
@@ -186,35 +182,6 @@ pub fn learn_photo_speed(engine: &str, actual_secs: f64, unscaled_secs: f64) {
 }
 
 // ==================== MODEL PATHS & RUNTIME ====================
-
-fn model_dir_pointer_file() -> PathBuf {
-    settings::app_support_dir().join("models/flux2-dir.txt")
-}
-
-pub fn default_photo_models_dir() -> PathBuf {
-    settings::app_support_dir().join("models/flux2-klein-4b")
-}
-
-pub fn active_photo_models_dir() -> PathBuf {
-    if let Ok(raw) = std::fs::read_to_string(model_dir_pointer_file()) {
-        let p = PathBuf::from(raw.trim());
-        if !raw.trim().is_empty() && p.is_dir() {
-            return p;
-        }
-    }
-    let own = default_photo_models_dir();
-    if flux2_weights_present(&own) {
-        return own;
-    }
-    // Reuse weights already downloaded by the full Nuthead AI app when present on the same Mac.
-    if let Some(shared_root) = dirs::data_dir() {
-        let shared = shared_root.join("Nuthead AI/models/flux2-klein-4b");
-        if shared.is_dir() && flux2_weights_present(&shared) {
-            return shared;
-        }
-    }
-    own
-}
 
 pub fn raw_overrides_dir() -> PathBuf {
     settings::app_support_dir().join("raw-overrides")
@@ -225,7 +192,6 @@ struct PhotoRuntime {
     adapter: PathBuf,
     extra_lib_dir: Option<PathBuf>,
     extra_models_dir: Option<PathBuf>,
-    sd_cli: Option<PathBuf>,
     raw_decode: Option<PathBuf>,
     vision_masks: Option<PathBuf>,
     denoise_bin: Option<PathBuf>,
@@ -281,7 +247,6 @@ fn photo_runtime() -> Result<PhotoRuntime, String> {
     let alg_dir = find_algorithms_dir().ok_or("Algorithms directory not found.")?;
     let adapter = alg_dir.join("adapter.py");
     let rt = find_bundled_runtime_dir();
-    let sd_cli = rt.as_ref().map(|r| r.join("bin/sd-cli")).filter(|p| p.is_file());
     let raw_decode = rt
         .as_ref()
         .map(|r| r.join("bin/nuthead-raw-decode"))
@@ -316,35 +281,11 @@ fn photo_runtime() -> Result<PhotoRuntime, String> {
         adapter,
         extra_lib_dir,
         extra_models_dir,
-        sd_cli,
         raw_decode,
         vision_masks,
         denoise_bin,
         denoise_model,
     })
-}
-
-fn find_model_file(dir: &Path, candidates: &[&str]) -> Option<PathBuf> {
-    candidates.iter().map(|c| dir.join(c)).find(|p| p.is_file())
-}
-
-pub fn flux2_weights_present(dir: &Path) -> bool {
-    find_model_file(
-        dir,
-        &[
-            FLUX2_DIFFUSION_FILE,
-            "flux-2-klein-4b-Q4_K_M.gguf",
-            "flux-2-klein-4b-Q8_0.gguf",
-            "flux-2-klein-4b.safetensors",
-        ],
-    )
-    .is_some()
-        && find_model_file(dir, &[FLUX2_LLM_FILE, "Qwen3-4B-Q4_0.gguf", "qwen_3_4b.safetensors"]).is_some()
-        && find_model_file(
-            dir,
-            &[FLUX2_VAE_FILE, "diffusion_pytorch_model.safetensors", "flux2_ae.safetensors"],
-        )
-        .is_some()
 }
 
 fn system_ram_gb() -> f64 {
@@ -376,93 +317,19 @@ fn installed_rawpy_override_version(overrides: &Path) -> Option<String> {
     )
 }
 
-fn sd_cli_metal_available(sd_cli: &Path) -> bool {
-    static METAL_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *METAL_OK.get_or_init(|| {
-        let Ok(out) = Command::new(sd_cli).arg("--list-devices").output() else {
-            return false;
-        };
-        let combined = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out.status.success() && combined.contains("MTL")
-    })
-}
-
-fn free_disk_gb_for(path: &Path) -> f64 {
-    let mut probe = path;
-    while !probe.exists() {
-        let Some(p) = probe.parent() else { break };
-        probe = p;
-    }
-    let Ok(out) = Command::new("/bin/df").arg("-Pk").arg(probe).output() else {
-        return 0.0;
-    };
-    if !out.status.success() {
-        return 0.0;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let Some(line) = text.lines().nth(1) else {
-        return 0.0;
-    };
-    let cols: Vec<&str> = line.split_whitespace().collect();
-    if cols.len() >= 4 {
-        if let Ok(kb) = cols[3].parse::<u64>() {
-            return (kb as f64) / (1024.0 * 1024.0);
-        }
-    }
-    0.0
+fn lut_model_ready() -> bool {
+    let bundled = bundle_resources_dir().map(|r| r.join("algorithms/models"));
+    let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundle-models");
+    bundled
+        .into_iter()
+        .chain([dev])
+        .any(|d| LUT_MODEL_FILES.iter().all(|f| d.join("autolut_v4").join(f).is_file()))
 }
 
 pub fn model_status_sync(offline: bool) -> Value {
-    let dir = active_photo_models_dir();
     let rt = find_bundled_runtime_dir();
-    let sd_cli_path = rt.as_ref().map(|r| r.join("bin/sd-cli")).filter(|p| p.is_file());
-    let sd_cli_ok = sd_cli_path.is_some();
-    let raw_decode_ok = rt.as_ref().is_some_and(|r| r.join("bin/nuthead-raw-decode").is_file());
-    let vision_masks_ok = rt.as_ref().is_some_and(|r| r.join("bin/nuthead-vision-masks").is_file());
-    let neural_denoise_ok = rt
-        .as_ref()
-        .is_some_and(|r| r.join("bin/nuthead-photo-denoise").is_file())
-        && find_denoise_model().is_some();
-    let ready = sd_cli_ok && flux2_weights_present(&dir);
-    let ram_gb = system_ram_gb();
-    let metal_ok = cfg!(target_arch = "aarch64") && sd_cli_path.as_deref().is_some_and(sd_cli_metal_available);
-    let ram_ok = ram_gb >= 15.5;
-    let free_disk_gb = free_disk_gb_for(&dir);
-    let disk_ok = ready || free_disk_gb >= 6.5;
-    let model_supported = metal_ok && ram_ok && disk_ok;
-    let unsupported_reason: Option<&str> = if !metal_ok {
-        Some("gpu")
-    } else if !ram_ok {
-        Some("ram")
-    } else if !disk_ok {
-        Some("disk")
-    } else {
-        None
-    };
-
-    let files_info: Vec<Value> = [
-        ("diffusion", &[FLUX2_DIFFUSION_FILE, "flux-2-klein-4b-Q4_K_M.gguf", "flux-2-klein-4b-Q8_0.gguf", "flux-2-klein-4b.safetensors"][..]),
-        ("llm", &[FLUX2_LLM_FILE, "Qwen3-4B-Q4_0.gguf", "qwen_3_4b.safetensors"][..]),
-        ("vae", &[FLUX2_VAE_FILE, "diffusion_pytorch_model.safetensors", "flux2_ae.safetensors"][..]),
-    ]
-    .iter()
-    .map(|(role, cands)| {
-        let found = find_model_file(&dir, cands);
-        let bytes = found.as_ref().and_then(|p| std::fs::metadata(p).ok().map(|m| m.len())).unwrap_or(0);
-        json!({
-            "role": role,
-            "present": found.is_some(),
-            "fileName": found.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cands[0].to_string()),
-            "bytes": bytes,
-        })
-    })
-    .collect();
-
-    let installed_bytes: u64 = files_info.iter().filter_map(|v| v["bytes"].as_u64()).sum();
+    let has_bin = |n: &str| rt.as_ref().is_some_and(|r| r.join("bin").join(n).is_file());
+    let ready = lut_model_ready();
     let ov = raw_overrides_dir();
     let custom_count = std::fs::read_dir(ov.join("custom"))
         .map(|it| {
@@ -473,20 +340,13 @@ pub fn model_status_sync(offline: bool) -> Value {
         .unwrap_or(0);
 
     json!({
-        "sdCliReady": sd_cli_ok,
-        "rawDecodeReady": raw_decode_ok,
-        "visionMasksReady": vision_masks_ok,
-        "neuralDenoiseReady": neural_denoise_ok,
+        "rawDecodeReady": has_bin("nuthead-raw-decode"),
+        "visionMasksReady": has_bin("nuthead-vision-masks"),
+        "neuralDenoiseReady": has_bin("nuthead-photo-denoise") && find_denoise_model().is_some(),
         "modelReady": ready,
-        "modelSupported": model_supported,
-        "unsupportedReason": unsupported_reason,
-        "freeDiskGb": (free_disk_gb * 10.0).round() / 10.0,
-        "modelDir": dir.to_string_lossy(),
-        "installedBytes": installed_bytes,
-        "expectedTotalBytes": 5_125_000_000u64,
-        "license": "Apache-2.0 / MIT",
-        "files": files_info,
-        "ramGb": (ram_gb * 10.0).round() / 10.0,
+        "modelSupported": ready,
+        "modelName": "AutoLUT v4",
+        "ramGb": (system_ram_gb() * 10.0).round() / 10.0,
         "offline": offline,
         "rawOverrides": {
             "dir": ov.to_string_lossy(),
@@ -504,163 +364,6 @@ pub async fn model_status() -> Value {
     tokio::task::spawn_blocking(move || model_status_sync(offline))
         .await
         .unwrap_or_else(|_| json!({ "modelReady": false, "modelSupported": false }))
-}
-
-pub fn set_custom_flux2_dir(dir: &Path) -> Result<Value, String> {
-    if !dir.is_dir() {
-        return Err("Selected model directory does not exist.".into());
-    }
-    if !flux2_weights_present(dir) {
-        return Err("Required FLUX.2-klein-4B weights were not all found in the selected folder.".into());
-    }
-    let ptr = model_dir_pointer_file();
-    if let Some(parent) = ptr.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&ptr, dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-    Ok(model_status_sync(false))
-}
-
-pub async fn download_flux2_model(
-    app: Option<AppHandle>,
-    cancel: Arc<AtomicBool>,
-) -> Result<Value, String> {
-    if settings::NETWORK.read().await.offline {
-        return Err("Offline mode is active. Turn off Offline mode temporarily to download the AI model, or select an existing local model folder.".into());
-    }
-    let preflight = tokio::task::spawn_blocking(|| model_status_sync(false))
-        .await
-        .map_err(|e| e.to_string())?;
-    if !preflight["modelSupported"].as_bool().unwrap_or(false) {
-        return Err("This Mac does not meet the Apple Silicon / 16 GB RAM / 6.5 GB free disk requirements for the local AI model. Use “Cull only” instead.".into());
-    }
-    let dest_dir = default_photo_models_dir();
-    std::fs::create_dir_all(&dest_dir)
-        .map_err(|e| format!("Failed to create model folder: {e}"))?;
-
-    let ptr = model_dir_pointer_file();
-    if let Some(parent) = ptr.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
-    let _ = std::fs::remove_file(&ptr);
-
-    let client = reqwest::Client::builder()
-        .user_agent("NutheadAIForPictures/1.0.0")
-        .connect_timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let mut total_bytes_all = 0u64;
-    let mut file_sizes = Vec::with_capacity(FLUX2_COMPONENTS.len());
-    for (name, url, fallback_min) in FLUX2_COMPONENTS {
-        let mut expected = fallback_min;
-        if let Ok(head) = client.head(url).send().await {
-            if let Some(len) = head.content_length() {
-                expected = len;
-            }
-        }
-        file_sizes.push((name, url, fallback_min, expected));
-        total_bytes_all += expected;
-    }
-
-    let mut cumulative_done = 0u64;
-    for (idx, (name, url, min_bytes, expected_bytes)) in file_sizes.iter().enumerate() {
-        if cancel.load(Ordering::Acquire) {
-            return Err("Download cancelled.".into());
-        }
-        let target = dest_dir.join(name);
-        if target.is_file() {
-            if let Ok(meta) = std::fs::metadata(&target) {
-                if meta.len() >= *min_bytes && (*expected_bytes <= *min_bytes || meta.len() == *expected_bytes) {
-                    cumulative_done += meta.len();
-                    if let Some(app_h) = &app {
-                        let _ = app_h.emit("photo-model-progress", json!({
-                            "fileIndex": idx + 1,
-                            "totalFiles": FLUX2_COMPONENTS.len(),
-                            "fileName": name,
-                            "downloadedBytes": cumulative_done,
-                            "totalBytes": total_bytes_all,
-                            "percent": ((cumulative_done as f64 / total_bytes_all.max(1) as f64) * 100.0).min(100.0),
-                            "done": false,
-                            "error": Value::Null,
-                        }));
-                    }
-                    continue;
-                }
-            }
-        }
-
-        let part = dest_dir.join(format!("{name}.part"));
-        let _ = std::fs::remove_file(&part);
-        let mut resp = client
-            .get(*url)
-            .send()
-            .await
-            .map_err(|e| format!("Download step {}/{} failed: {e}", idx + 1, FLUX2_COMPONENTS.len()))?;
-        if !resp.status().is_success() {
-            return Err(format!("Server error at step {}/{}: HTTP {}", idx + 1, FLUX2_COMPONENTS.len(), resp.status()));
-        }
-        let real_len = resp.content_length().unwrap_or(*expected_bytes);
-        let mut file = std::fs::File::create(&part)
-            .map_err(|e| format!("Could not create file at step {}/{}: {e}", idx + 1, FLUX2_COMPONENTS.len()))?;
-        let mut file_done = 0u64;
-        let mut last_emit = Instant::now();
-
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("Transfer error at step {}/{}: {e}", idx + 1, FLUX2_COMPONENTS.len()))?
-        {
-            if cancel.load(Ordering::Acquire) {
-                drop(file);
-                let _ = std::fs::remove_file(&part);
-                return Err("Download cancelled.".into());
-            }
-            file.write_all(&chunk)
-                .map_err(|e| format!("Write error at step {}/{}: {e}", idx + 1, FLUX2_COMPONENTS.len()))?;
-            file_done += chunk.len() as u64;
-            if last_emit.elapsed() >= Duration::from_millis(250) {
-                last_emit = Instant::now();
-                let current_total = cumulative_done + file_done;
-                let denom = total_bytes_all.max(current_total + (real_len.saturating_sub(file_done))).max(1);
-                if let Some(app_h) = &app {
-                    let _ = app_h.emit("photo-model-progress", json!({
-                        "fileIndex": idx + 1,
-                        "totalFiles": FLUX2_COMPONENTS.len(),
-                        "fileName": name,
-                        "downloadedBytes": current_total,
-                        "totalBytes": denom,
-                        "percent": ((current_total as f64 / denom as f64) * 100.0).clamp(0.0, 99.5),
-                        "done": false,
-                        "error": Value::Null,
-                    }));
-                }
-            }
-        }
-        file.flush().map_err(|e| e.to_string())?;
-        drop(file);
-        if file_done < *min_bytes {
-            let _ = std::fs::remove_file(&part);
-            return Err(format!("Downloaded file {}/{} is unexpectedly small ({file_done} bytes).", idx + 1, FLUX2_COMPONENTS.len()));
-        }
-        std::fs::rename(&part, &target)
-            .map_err(|e| format!("Failed saving file {}/{}: {e}", idx + 1, FLUX2_COMPONENTS.len()))?;
-        cumulative_done += file_done;
-    }
-
-    if let Some(app_h) = &app {
-        let _ = app_h.emit("photo-model-progress", json!({
-            "fileIndex": FLUX2_COMPONENTS.len(),
-            "totalFiles": FLUX2_COMPONENTS.len(),
-            "downloadedBytes": cumulative_done,
-            "totalBytes": cumulative_done,
-            "percent": 100.0,
-            "done": true,
-            "error": Value::Null,
-        }));
-    }
-
-    Ok(model_status_sync(false))
 }
 
 async fn fetch_text_with_fallbacks(client: &reqwest::Client, urls: &[&str]) -> Result<String, String> {
@@ -1035,7 +738,7 @@ pub fn estimate_photo_unscaled(cfg: &PhotoConfig) -> (f64, usize, usize, usize) 
         return (0.0, 0, 0, 0);
     }
     let other = total_files - raw_count;
-    let overhead = 3.0 + if cfg.engine == "flux2_local" { 5.0 } else { 0.0 };
+    let overhead = 3.0 + if normalize_engine(&cfg.engine) == ENGINE_LUT { 5.0 } else { 0.0 };
     let scan_cost = if cfg.culling.enabled {
         raw_count as f64 * 0.55 + other as f64 * 0.20
     } else {
@@ -1047,10 +750,10 @@ pub fn estimate_photo_unscaled(cfg: &PhotoConfig) -> (f64, usize, usize, usize) 
         total_files
     };
     let raw_frac = raw_count as f64 / total_files as f64;
-    let per_photo = match cfg.engine.as_str() {
-        "flux2_local" => {
-            (if system_ram_gb() <= 24.5 { 145.0 } else { 115.0 })
-                + raw_frac * 2.0
+    let per_photo = match normalize_engine(&cfg.engine) {
+        ENGINE_LUT => {
+            SECS_PER_PHOTO
+                + raw_frac * EXPECTED_DENOISE_SHARE * SECS_PER_DENOISE
                 + if cfg.export_tiff { 2.0 } else { 0.0 }
         }
         _ => 0.05,
@@ -1073,7 +776,7 @@ pub fn estimate_photo(cfg: &PhotoConfig) -> Value {
         "fileCount": total,
         "rawCount": raw_count,
         "survivingEstimate": surviving,
-        "engine": cfg.engine,
+        "engine": normalize_engine(&cfg.engine),
         "perfMode": if cfg.perf_mode.eq_ignore_ascii_case("fast") { "fast" } else { "normal" },
         "ramGb": (system_ram_gb() * 10.0).round() / 10.0,
         "learnedFactor": (factor * 1000.0).round() / 1000.0,
@@ -1164,7 +867,10 @@ fn spawn_and_stream(
                     let st = msg["stage"].as_str().unwrap_or("photo_grade").to_string();
                     let m = msg["message"].as_str().unwrap_or(default_msg).to_string();
                     let elapsed = started.elapsed().as_secs_f64();
-                    let rem = if let (Some(idx_u), Some(tot_u)) = (msg["itemIndex"].as_u64(), msg["itemTotal"].as_u64()) {
+                    let rem = if let Some(eta) = msg["etaSecs"].as_f64().filter(|v| v.is_finite()) {
+                        // forecast of the running job: ISO of the photos to come × times measured so far
+                        eta.max(1.0)
+                    } else if let (Some(idx_u), Some(tot_u)) = (msg["itemIndex"].as_u64(), msg["itemTotal"].as_u64()) {
                         let total_f = tot_u.max(1) as f64;
                         let done_items = (idx_u.saturating_sub(1) as f64)
                             + msg["itemSubFrac"].as_f64().unwrap_or(0.0).clamp(0.0, 0.99);
@@ -1254,23 +960,20 @@ pub async fn run_job(
         .into());
     }
     let rt = photo_runtime()?;
-    let model_dir = active_photo_models_dir();
     let ov = raw_overrides_dir();
 
     let payload = json!({
         "sources": cfg.sources,
         "outputPath": cfg.output_path,
-        "engine": cfg.engine,
+        "engine": normalize_engine(&cfg.engine),
+        "speedFactor": photo_speed(&cfg.engine),
         "perfMode": if cfg.perf_mode.eq_ignore_ascii_case("fast") { "fast" } else { "normal" },
         "filters": cfg.filters,
         "culling": cfg.culling,
-        "prompt": cfg.prompt,
         "strength": cfg.strength,
         "allowCrop": cfg.allow_crop,
         "exportTiff": cfg.export_tiff,
         "naming": cfg.naming,
-        "modelDir": model_dir,
-        "sdCliBin": rt.sd_cli,
         "rawDecodeBin": rt.raw_decode,
         "visionMasksBin": rt.vision_masks,
         "denoiseBin": rt.denoise_bin,
@@ -1301,7 +1004,14 @@ pub async fn run_job(
     .await
     .map_err(|e| e.to_string())??;
 
-    learn_photo_speed(&cfg.engine, run_start.elapsed().as_secs_f64(), unscaled_pred);
+    // Learn from the photos really processed and really denoised, not from the guess before the start.
+    let n = result["exportedCount"].as_f64().unwrap_or(0.0);
+    let guess = if normalize_engine(&cfg.engine) == ENGINE_LUT && n > 0.0 {
+        n * SECS_PER_PHOTO + result["denoisedCount"].as_f64().unwrap_or(0.0) * SECS_PER_DENOISE + 8.0
+    } else {
+        unscaled_pred
+    };
+    learn_photo_speed(&cfg.engine, run_start.elapsed().as_secs_f64(), guess);
 
     let exported = result["exportedCount"].as_u64().unwrap_or(0);
     let out_dir = result["outputDir"]
@@ -1317,7 +1027,7 @@ mod tests {
     use crate::models::{PhotoCullingConfig, PhotoFilters, PhotoNamingConfig};
 
     #[tokio::test]
-    async fn offline_blocks_flux2_download_and_raw_update() {
+    async fn offline_blocks_raw_update() {
         let _g = settings::test_lock();
         let dir = std::env::temp_dir().join(format!("nuthead_pic_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1325,11 +1035,6 @@ mod tests {
         std::env::set_var("NUTHEAD_PICTURES_TEST_DATA", &dir);
 
         settings::NETWORK.write().await.offline = true;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let dl = download_flux2_model(None, cancel).await;
-        assert!(dl.is_err());
-        assert!(dl.unwrap_err().to_lowercase().contains("offline"));
-
         let up = update_raw_definitions(None).await;
         assert!(up.is_err());
         assert!(up.unwrap_err().to_lowercase().contains("offline"));
@@ -1359,9 +1064,9 @@ mod tests {
             project_name: "Test".into(),
             filters: PhotoFilters::default(),
             culling: PhotoCullingConfig::default(),
-            engine: "flux2_local".into(),
-            prompt: String::new(),
-            strength: 0.8,
+            engine: String::new(), // empty defaults to ENGINE_LUT
+            perf_mode: String::new(),
+            strength: 1.0,
             allow_crop: true,
             export_tiff: false,
             naming: PhotoNamingConfig::default(),
@@ -1371,6 +1076,8 @@ mod tests {
         let est = estimate_photo(&cfg);
         assert_eq!(est["fileCount"].as_u64(), Some(2));
         assert_eq!(est["rawCount"].as_u64(), Some(1));
+        assert_eq!(est["engine"], ENGINE_LUT);
+        assert_eq!(model_status_sync(false)["modelReady"], true, "the colour model is bundled");
         assert!(est["estimatedSeconds"].as_f64().unwrap_or(0.0) > 10.0);
 
         let _ = std::fs::remove_dir_all(&dir);

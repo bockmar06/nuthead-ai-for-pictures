@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,7 @@ def _crop_vision_refine(
     tag: str,
 ) -> np.ndarray | None:
     """Run Vision seg + instance mask on a zoomed full-res person crop (up to 1920px)."""
+    global _NO_ANE
     h, w = raw_rgb_u8.shape[:2]
     x0, y0, x1, y1 = box_xyxy
     x0, y0 = max(0, x0), max(0, y0)
@@ -135,7 +137,16 @@ def _crop_vision_refine(
     crop_img = tmp_dir / f"{tag}.jpg"
     crop_out = tmp_dir / f"{tag}_out"
     Image.fromarray(crop_in).save(crop_img, quality=94, subsampling=0)
-    res = subprocess.run([str(vision_bin), str(crop_img), str(crop_out), "--crop-seg"], capture_output=True, text=True)
+    res = None
+    for no_ane in ([True] if _NO_ANE else [False, True]):
+        try:
+            res = subprocess.run([str(vision_bin), str(crop_img), str(crop_out), "--crop-seg", *(["--no-ane"] if no_ane else [])],
+                                 capture_output=True, text=True, timeout=120 if no_ane else 45)
+            break
+        except subprocess.TimeoutExpired:
+            _NO_ANE = True
+    if res is None:
+        return None
     if res.returncode != 0:
         return None
     seg = _read_gray01(crop_out / "person_seg.png", (cw, ch))
@@ -147,6 +158,9 @@ def _crop_vision_refine(
     return inst if inst is not None else seg
 
 
+_NO_ANE = False    # set once the Neural Engine did not answer in time
+
+
 def build_highres_masks(
     raw_rgb_u8: np.ndarray,
     cache_dir: Path | None = None,
@@ -154,6 +168,7 @@ def build_highres_masks(
     refine_edge_max: int = 2400,
 ) -> dict[str, Any]:
     """Build foreground union matte + individual person mattes from high-res developed RAW."""
+    global _NO_ANE
     h, w = raw_rgb_u8.shape[:2]
     init_scale = min(1.0, refine_edge_max / max(h, w, 1))
     rw, rh = max(64, round(w * init_scale)), max(64, round(h * init_scale))
@@ -187,18 +202,38 @@ def build_highres_masks(
         work_jpg = tmp_path / "work_raw.jpg"
         Image.fromarray(raw_work).save(work_jpg, quality=94, subsampling=0)
         vision_out = tmp_path / "vision_out"
-        try:
-            res = subprocess.run(
-                [str(resolved_bin), str(work_jpg), str(vision_out)],
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-        except Exception as exc:
+        # Apple Vision can fail transiently (e.g. ANE compile "failed to allocate memory" under memory pressure):
+        # retry with back-off before giving up, because an empty matte silently ruins the whole grade.
+        res = None
+        last_exc: Exception | None = None
+        for attempt, pause in enumerate((0.0, 3.0, 8.0, 20.0)):
+            if pause:
+                time.sleep(pause)
+            try:
+                res = subprocess.run(
+                    [str(resolved_bin), str(work_jpg), str(vision_out), *(["--no-ane"] if _NO_ANE else [])],
+                    capture_output=True,
+                    text=True,
+                    timeout=120 if _NO_ANE else 45,
+                )
+                last_exc = None
+            except subprocess.TimeoutExpired as exc:
+                # the Neural Engine does not answer (its system service can get stuck): use the GPU for the rest of the run
+                _NO_ANE = True
+                last_exc = exc
+                res = None
+                continue
+            except Exception as exc:
+                last_exc = exc
+                res = None
+                continue
+            if res.returncode == 0:
+                break
+        if res is None:
             return {
                 "fg_matte": np.zeros((rh, rw), np.float32),
                 "persons": [],
-                "meta": {"workSize": [rw, rh], "origSize": [w, h], "persons": [], "fallback": str(exc)},
+                "meta": {"workSize": [rw, rh], "origSize": [w, h], "persons": [], "fallback": str(last_exc)},
             }
         if res.returncode != 0:
             return {

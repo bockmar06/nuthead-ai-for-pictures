@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 from typing import Any, Callable
 
@@ -15,7 +16,6 @@ import numpy as np
 from PIL import Image, ImageCms, ImageOps
 import tifffile
 
-import lut3d
 import rgb_matting as rm
 from raw_compat import IMAGE_EXTENSIONS, RAW_EXTENSIONS, decode_image_16bit, read_exif_metadata
 
@@ -455,117 +455,90 @@ def preview_jpg(rgb, path, max_edge=512):
     return tw, th
 
 
-def prepare_basis_preview_with_meta(raw_path, preview_path, max_edge=512, raw_decode_bin=None, overrides_dir=None):
-    preview_path.parent.mkdir(parents=True, exist_ok=True)
-    lin16 = develop_raw_linear_u16(raw_path, half=True, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir)
-    lin_f32 = lin16.astype(np.float32) / 65535.0
-    srgb01, params = precondition_linear_rgb(lin_f32)
-    u8 = np.uint8(np.round(np.clip(srgb01, 0.0, 1.0) * 255.0))
-    tw, th = preview_jpg(u8, preview_path, max_edge=max_edge)
-    return preview_path, tw, th, params
+_GEOCALIB_LOCK = threading.Lock()
+_GEOCALIB_SESS: Any = False
 
 
-def prepare_basis_preview(raw_path, preview_path, max_edge=512, raw_decode_bin=None, overrides_dir=None):
-    preview_path, tw, th, params = prepare_basis_preview_with_meta(
-        raw_path, preview_path, max_edge=max_edge, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
-    )
-    return preview_path, tw, th, params["gain_e"]
+def _get_geocalib_session() -> Any | None:
+    global _GEOCALIB_SESS
+    if _GEOCALIB_SESS is not False:
+        return _GEOCALIB_SESS
+    with _GEOCALIB_LOCK:
+        if _GEOCALIB_SESS is not False:
+            return _GEOCALIB_SESS
+        try:
+            os.environ["ORT_DISABLE_TELEMETRY"] = "1"    # ONNX Runtime collects usage data by default; this app stays local
+            import onnxruntime as ort
+            here = Path(__file__).resolve()
+            candidates = [
+                here.parent / "models" / "geocalib_fields.onnx",
+                here.parents[1] / "photo" / "models" / "geocalib_fields.onnx",
+            ]
+            model_p = next((c for c in candidates if c.is_file()), None)
+            if model_p is None:
+                _GEOCALIB_SESS = None
+                return None
+            _GEOCALIB_SESS = ort.InferenceSession(str(model_p), providers=["CPUExecutionProvider"])
+        except Exception:
+            _GEOCALIB_SESS = None
+        return _GEOCALIB_SESS
 
 
-def detect_crop(base_rgb, reference_rgb):
-    src = (rgb01(base_rgb) * 255).astype(np.uint8)
-    dst = reference_rgb.astype(np.uint8)
-    gray = lambda a: cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY))
-    sift = cv2.SIFT_create(nfeatures=4000)
-    sk, sd = sift.detectAndCompute(gray(src), None)
-    dk, dd = sift.detectAndCompute(gray(dst), None)
-    if sd is None or dd is None:
-        raise ValueError("Crop registration failed: too few features")
-    pairs = cv2.BFMatcher().knnMatch(sd, dd, k=2)
-    good = [a for a, b in pairs if a.distance < 0.75 * b.distance]
-    if len(good) < 20:
-        raise ValueError(f"Crop registration failed: only {len(good)} matches")
-    sp = np.float32([sk[m.queryIdx].pt for m in good])
-    dp = np.float32([dk[m.trainIdx].pt for m in good])
-    affine, mask = cv2.estimateAffinePartial2D(sp, dp, method=cv2.RANSAC, ransacReprojThreshold=6.0, maxIters=10000)
-    if affine is None:
-        raise ValueError("Crop registration failed: no consistent transform")
-    inliers = mask.ravel().astype(bool)
-    count = int(inliers.sum())
-    if count < 18 or count / len(good) < 0.35:
-        raise ValueError(f"Crop registration failed: {count}/{len(good)} inliers")
-    residual = np.linalg.norm(cv2.transform(sp[inliers, None], affine)[:, 0] - dp[inliers], axis=1)
-    err = float(np.median(residual))
-    angle = float(np.degrees(np.arctan2(affine[1, 0], affine[0, 0])))
-    if err > 4.0 or abs(angle) > 20.0:
-        raise ValueError(f"Crop registration failed: error={err:.1f}px, rotation={angle:.1f}°")
-    dh, dw = dst.shape[:2]
-    corners = np.float32([[[0, 0], [dw, 0], [dw, dh], [0, dh]]])
-    inv = cv2.invertAffineTransform(affine)
-    mapped = cv2.transform(corners, inv)[0]
-    x0, y0 = mapped.min(axis=0)
-    x1, y1 = mapped.max(axis=0)
-    sh, sw = src.shape[:2]
-    overhang = max(0.0, -x0 / sw, -y0 / sh, (x1 - sw) / sw, (y1 - sh) / sh)
-    if overhang > 0.30:
-        raise ValueError("Crop registration failed: excessive invented border")
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(sw, x1), min(sh, y1)
-    if (x1 - x0) * (y1 - y0) < 0.35 * sw * sh:
-        raise ValueError("Crop registration failed: overly aggressive crop")
-    desired = dw / dh
-    cw, ch = x1 - x0, y1 - y0
-    if abs(cw / ch / desired - 1) > 0.25:
-        raise ValueError("Crop registration failed: inconsistent aspect ratio")
-    if cw / ch > desired:
-        pad = (cw - ch * desired) / 2
-        x0 += pad
-        x1 -= pad
-    else:
-        pad = (ch - cw / desired) / 2
-        y0 += pad
-        y1 -= pad
-    rect = [int(round(v)) for v in (x0, y0, x1, y1)]
-    target_corners = cv2.transform(np.float32([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]), affine)[0]
-    rx0, ry0 = np.floor(target_corners.min(axis=0)).astype(int)
-    rx1, ry1 = np.ceil(target_corners.max(axis=0)).astype(int)
-    ref_rect = [int(max(0, rx0)), int(max(0, ry0)), int(min(dw, rx1)), int(min(dh, ry1))]
-    if abs(angle) > 0.15:
-        for _ in range(min(dw, dh) // 2):
-            u0, v0, u1, v1 = ref_rect
-            probe = cv2.transform(np.float32([[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]]), inv)[0]
-            if probe[:, 0].min() >= 1 and probe[:, 1].min() >= 1 and probe[:, 0].max() <= sw - 2 and probe[:, 1].max() <= sh - 2:
-                break
-            ref_rect = [u0 + 1, v0 + 1, u1 - 1, v1 - 1]
-            if ref_rect[2] - ref_rect[0] < 0.6 * dw or ref_rect[3] - ref_rect[1] < 0.6 * dh:
-                raise ValueError("Crop registration failed: rotation loses too much frame")
-    return rect, ref_rect, dict(
-        matches=len(good),
-        inliers=count,
-        median_error_px=round(err, 2),
-        rotation_deg=round(angle, 2),
-        retained_area=float(round((x1 - x0) * (y1 - y0) / (sw * sh), 3)),
-        discarded_generated_border=float(round(overhang, 3)),
-        source_to_reference_affine=affine.tolist(),
-    )
+def estimate_geocalib_roll_deg(rgb_u8: np.ndarray) -> float:
+    """Estimate semantic camera roll angle (degrees, damped & confidence-gated) via GeoCalib."""
+    sess = _get_geocalib_session()
+    if sess is None:
+        return 0.0
+    h, w = rgb_u8.shape[:2]
+    sc = 320.0 / max(min(h, w), 1)
+    nh = max(32, (round(h * sc) // 32) * 32)
+    nw = max(32, (round(w * sc) // 32) * 32)
+    sm = cv2.resize(rgb_u8, (nw, nh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    inp = np.transpose(sm, (2, 0, 1))[None, ...]
+    try:
+        up_f, up_c, _, _ = sess.run(None, {"image": inp})
+    except Exception:
+        return 0.0
+    ux, uy = up_f[0, 0], up_f[0, 1]
+    conf = np.clip(up_c[0], 0.0, 1.0)
+    if float(conf.sum()) < 400.0 or float(conf.max()) < 0.70 or int(np.count_nonzero(conf > 0.40)) < 250:
+        return 0.0
+    w2 = conf * conf
+    mx = float(np.sum(ux * w2))
+    my = float(np.sum(uy * w2))
+    if abs(mx) + abs(my) < 1e-6:
+        return 0.0
+    roll = float(np.degrees(np.arctan2(mx, -my))) * 0.72
+    if abs(roll) < 0.40 or abs(roll) > 4.0:
+        return 0.0
+    return roll
 
 
-def align_rotated_raw(full, base_shape, ref_rect, affine):
-    full_h, full_w = full.shape[:2]
-    base_h, base_w = base_shape[:2]
-    a = np.asarray(affine, np.float64)
-    scale = np.hypot(a[0, 0], a[1, 0])
-    pixels_per_ref = (full_w / base_w + full_h / base_h) / (2.0 * scale)
-    rx0, ry0, rx1, ry1 = ref_rect
-    matrix = a.copy()
-    matrix[:, 0] *= base_w / full_w
-    matrix[:, 1] *= base_h / full_h
-    matrix *= pixels_per_ref
-    matrix[:, 2] -= np.array([rx0, ry0]) * pixels_per_ref
-    out_w = round((rx1 - rx0) * pixels_per_ref)
-    out_h = round((ry1 - ry0) * pixels_per_ref)
-    if out_w <= 0 or out_h <= 0:
-        raise ValueError("Invalid rotated output dimensions")
-    return cv2.warpAffine(full, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
+def _rotate_and_inscribe_crop(img: np.ndarray, angle_deg: float) -> np.ndarray:
+    """Rotate image by `angle_deg` around center and crop to largest inscribed axis-aligned rectangle."""
+    if abs(angle_deg) < 0.05:
+        return img
+    h, w = img.shape[:2]
+    rad = abs(np.radians(angle_deg))
+    c, s = float(np.cos(rad)), float(np.sin(rad))
+    # Inscribed rectangle dimensions inside rotated w x h box
+    if w <= 2 or h <= 2 or (c * c - s * s) <= 1e-4:
+        return img
+    new_w = int(np.floor((w * c - h * s) / (c * c - s * s)))
+    new_h = int(np.floor((h * c - w * s) / (c * c - s * s)))
+    if new_w < max(16, int(0.70 * w)) or new_h < max(16, int(0.70 * h)):
+        return img
+    M = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), angle_deg, 1.0)
+    rot = cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    x0 = max(0, (w - new_w) // 2)
+    y0 = max(0, (h - new_h) // 2)
+    return rot[y0 : y0 + new_h, x0 : x0 + new_w]
+
+
+
+
+
+
 
 
 def estimate_effective_iso(exif_iso: float, exposure: float, graded_small_u16: np.ndarray) -> float:
@@ -811,337 +784,68 @@ def _detect_yunet_faces(rgb: np.ndarray, min_area: int = 250, score_threshold: f
     return [f[:4] for f in found if float(f[2]) * float(f[3]) >= float(min_area)]
 
 
+def _plausible_faces_b(rgb: np.ndarray) -> list[Any]:
+    """YuNet with false-positive guard (walls, vaults, hands with glasses were taken for faces and steered the exposure):
+    score >= 0.75, box not cut by the frame edge by more than 10 %, and the inner face must be skin-like in colour."""
+    h, w = rgb.shape[:2]
+    yunet = Path(__file__).resolve().parent / "models/face_detection_yunet_2023mar.onnx"
+    if not yunet.is_file() or h < 32 or w < 32:
+        return []
+    found_all = []
+    for side in (1024, 2048):                                      # YuNet is most reliable around 1-2k px; merge both scales
+        sc = min(1.0, side / float(max(h, w)))
+        small = rgb if sc >= 0.999 else cv2.resize(rgb, (max(32, int(round(w * sc))), max(32, int(round(h * sc)))), interpolation=cv2.INTER_AREA)
+        sh, sw = small.shape[:2]
+        det = cv2.FaceDetectorYN.create(str(yunet), "", (sw, sh), score_threshold=0.50)
+        _, fd = det.detect(cv2.cvtColor(small, cv2.COLOR_RGB2BGR))
+        if fd is not None:
+            for f in fd:
+                g = np.array(f, np.float32).copy(); g[:14] /= sc; found_all.append(g)
+        if sc >= 0.999:
+            break
+    found = []
+    for g in sorted(found_all, key=lambda f: -float(f[14])):      # simple NMS across scales
+        bx = g[:4]
+        dup = False
+        for k in found:
+            ix = max(0.0, min(bx[0] + bx[2], k[0] + k[2]) - max(bx[0], k[0])); iy = max(0.0, min(bx[1] + bx[3], k[1] + k[3]) - max(bx[1], k[1]))
+            if ix * iy > 0.4 * min(bx[2] * bx[3], k[2] * k[3]):
+                dup = True; break
+        if not dup:
+            found.append(g)
+    lab = cv2.cvtColor(rgb.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    out = []
+    for f in found:
+        fx, fy, fw, fh, score = float(f[0]), float(f[1]), float(f[2]), float(f[3]), float(f[14])
+        if fw * fh < 250 or fw < 16.0 or score < 0.75:
+            continue
+        cut = (max(0.0, -fx) + max(0.0, fx + fw - w)) / fw + (max(0.0, -fy) + max(0.0, fy + fh - h)) / fh
+        if cut > 0.10:
+            continue
+        x0, x1 = int(max(0, fx + 0.25 * fw)), int(min(w, fx + 0.75 * fw))
+        y0, y1 = int(max(0, fy + 0.30 * fh)), int(min(h, fy + 0.80 * fh))
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            continue
+        a = float(np.median(lab[y0:y1, x0:x1, 1])); b = float(np.median(lab[y0:y1, x0:x1, 2]))
+        hue = float(np.degrees(np.arctan2(b, a)) % 360.0)
+        if hue > 300.0:
+            hue -= 360.0
+        if score < 0.88 and not (-25.0 <= hue <= 95.0 and np.hypot(a, b) >= 5.0):
+            continue
+        out.append(f[:4])
+    return out
+
+
 def _face_flat_c(src_l_arr: np.ndarray, dst_l_arr: np.ndarray, s_val: float) -> float:
-    """Subtle radial chroma restraint ONLY when real face L* dynamic range is flatter than the AI reference."""
+    """Subtle radial chroma restraint ONLY when real face L* dynamic range is flatter than the target grade."""
     src_span = float(np.percentile(src_l_arr, 90) - np.percentile(src_l_arr, 10))
     dst_span = float(np.percentile(dst_l_arr, 90) - np.percentile(dst_l_arr, 10))
     span_ratio = float(np.clip(src_span / max(dst_span, 8.0), 0.55, 1.0))
     return float(np.clip(1.0 - 0.18 * (1.0 - span_ratio) * s_val, 0.90, 1.0))
 
 
-def _face_skin_calm_weight(
-    src_l_arr: np.ndarray,
-    dst_l_arr: np.ndarray,
-    src_ab_arr: np.ndarray,
-    src_hp_arr: np.ndarray,
-    dst_hp_arr: np.ndarray,
-    s_val: float,
-    face_area_frac: float = 0.01,
-    surround_c_med: float | None = None,
-    raw_c_med: float | None = None,
-) -> float:
-    """Continuous multi-factor calibration weight balancing facial dynamics, face size, surround separation, and LUT push."""
-    src_span = float(np.percentile(src_l_arr, 90) - np.percentile(src_l_arr, 10))
-    dst_span = float(np.percentile(dst_l_arr, 90) - np.percentile(dst_l_arr, 10))
-    src_hi = float(np.percentile(src_l_arr, 90) - np.percentile(src_l_arr, 50))
-    dst_hi = float(np.percentile(dst_l_arr, 90) - np.percentile(dst_l_arr, 50))
-    det_ratio = float(np.median(src_hp_arr)) / max(float(np.median(dst_hp_arr)), 0.4)
-
-    span_gap = float(np.clip((0.92 - src_span / max(dst_span, 8.0)) / 0.30, 0.0, 1.0))
-    hi_gap = float(np.clip((0.90 - src_hi / max(dst_hi, 4.0)) / 0.34, 0.0, 1.0))
-    local_det_gap = float(np.clip((0.88 - det_ratio) / 0.30, 0.0, 1.0))
-    flat_pen = float(np.clip((12.0 - src_hi) / 8.0, 0.0, 1.0))
-    dyn_gap = 0.38 * span_gap + 0.28 * hi_gap + 0.22 * local_det_gap + 0.12 * flat_pen
-
-    c_med = float(np.median(np.hypot(src_ab_arr[:, 0], src_ab_arr[:, 1])))
-    a_med = float(np.median(src_ab_arr[:, 0]))
-    c_excess = float(np.clip((c_med - 24.5) / 8.0, 0.0, 1.0))
-    a_excess = float(np.clip((a_med - 18.5) / 6.0, 0.0, 1.0))
-    sat_over = 0.65 * c_excess + 0.35 * a_excess
-    mod_sat = float(np.clip((c_med - 19.5) / 7.5, 0.0, 1.0))
-
-    sep_factor = 1.0
-    if surround_c_med is not None:
-        c_diff = c_med - float(surround_c_med)
-        sep_factor = float(np.clip(0.85 + 0.30 * np.clip((c_diff - 6.0) / 14.0, 0.0, 1.0), 0.85, 1.15))
-
-    size_factor = float(np.clip(1.0 - 0.35 * np.clip((face_area_frac - 0.015) / 0.030, 0.0, 1.0), 0.65, 1.0))
-
-    push_factor = 1.0
-    if raw_c_med is not None and raw_c_med > 2.0:
-        c_push = (c_med - float(raw_c_med)) / max(float(raw_c_med), 6.0)
-        push_factor = float(np.clip(0.85 + 0.30 * np.clip(c_push / 0.60, 0.0, 1.0), 0.85, 1.15))
-
-    raw_w = 0.65 * (dyn_gap * mod_sat) + 0.55 * sat_over * (0.45 + 0.55 * dyn_gap)
-    w = raw_w * sep_factor * size_factor * push_factor
-    return float(np.clip(w * s_val, 0.0, 0.95))
 
 
-def _learn_person_calibrations(
-    post_lut_small_lab: np.ndarray,
-    dst_small_lab: np.ndarray,
-    ref_small_rgb: np.ndarray,
-    persons: list[dict[str, Any]],
-    strength: float,
-    raw_small_lab: np.ndarray | None = None,
-) -> tuple[list[dict[str, Any]], np.ndarray, np.ndarray, np.ndarray, float, float, list[dict[str, Any]]]:
-    """Compute scene-wide YuNet skin anchors (a*/b*, L* curve, highlight chroma curve), flat-light factor, & per-face calibration."""
-    h, w = post_lut_small_lab.shape[:2]
-    calibrations: list[dict[str, Any]] = []
-    bg_face_cals: list[dict[str, Any]] = []
-    zero_l = np.zeros_like(L_GRID)
-    ones_c = np.ones_like(L_GRID)
-    s = float(np.clip(strength, 0.0, 1.0))
-    if s <= 0.02:
-        return calibrations, np.zeros(2, np.float32), zero_l, ones_c, 1.0, 0.0, bg_face_cals
-
-    ref_u8 = ref_small_rgb if ref_small_rgb.shape[:2] == (h, w) else cv2.resize(ref_small_rgb, (w, h), interpolation=cv2.INTER_AREA)
-    face_boxes = _detect_yunet_faces(ref_u8, min_area=250, score_threshold=0.50)
-    dst_skin_ok = _strict_skin_mask(dst_small_lab) > 0.35
-    src_hp = np.abs(post_lut_small_lab[..., 0] - cv2.GaussianBlur(post_lut_small_lab[..., 0], (0, 0), 3.0))
-    dst_hp = np.abs(dst_small_lab[..., 0] - cv2.GaussianBlur(dst_small_lab[..., 0], (0, 0), 3.0))
-    post_c_map = np.hypot(post_lut_small_lab[..., 1], post_lut_small_lab[..., 2])
-    raw_c_map = np.hypot(raw_small_lab[..., 1], raw_small_lab[..., 2]) if raw_small_lab is not None else None
-
-    def _face_skin_mask(fx: float, fy: float, fw: float, fh: float, extra_mask: np.ndarray | None = None) -> np.ndarray | None:
-        f_mask = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=0.18, y_pad=0.20)
-        if f_mask is None:
-            return None
-        if extra_mask is not None:
-            f_mask &= extra_mask
-        f_pix = (
-            f_mask
-            & dst_skin_ok
-            & (post_lut_small_lab[..., 0] > 18.0) & (post_lut_small_lab[..., 0] < 92.0)
-            & (dst_small_lab[..., 0] > 18.0) & (dst_small_lab[..., 0] < 92.0)
-            & (post_lut_small_lab[..., 1] > 2.5) & (post_lut_small_lab[..., 2] > 2.0)
-            & (np.abs(dst_small_lab[..., 0] - post_lut_small_lab[..., 0]) < 30.0)
-        )
-        if int(np.count_nonzero(f_pix)) < 30:
-            return None
-        # Reject false-positive boxes such as white sleeves or non-skin clothing patches
-        dst_face_lab = dst_small_lab[f_pix]
-        if float(np.median(dst_face_lab[:, 0])) > 85.0 or float(np.median(dst_face_lab[:, 1])) < 5.0:
-            return None
-        return f_pix
-
-    def _face_context_metrics(fx: float, fy: float, fw: float, fh: float, f_pix: np.ndarray) -> tuple[float, float | None, float | None]:
-        area_frac = float(fw * fh) / max(float(h * w), 1.0)
-        sur_c: float | None = None
-        ell_in = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=0.18, y_pad=0.20)
-        ring = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=-0.60, y_pad=-0.60)
-        if ell_in is not None and ring is not None:
-            sur_m = ring & (~ell_in) & (~dst_skin_ok)
-            if int(np.count_nonzero(sur_m)) >= 50:
-                sur_c = float(np.median(post_c_map[sur_m]))
-        raw_c = float(np.median(raw_c_map[f_pix])) if raw_c_map is not None else None
-        return area_frac, sur_c, raw_c
-
-    all_face_entries: list[tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float | None, float | None]] = []
-    face_valid_pix: dict[int, np.ndarray] = {}
-    face_ctx_cache: dict[int, tuple[float, float | None, float | None]] = {}
-    for idx_f, (fx, fy, fw, fh) in enumerate(face_boxes):
-        f_pix = _face_skin_mask(fx, fy, fw, fh)
-        if f_pix is None:
-            continue
-        face_valid_pix[idx_f] = f_pix
-        ctx_f = _face_context_metrics(fx, fy, fw, fh, f_pix)
-        face_ctx_cache[idx_f] = ctx_f
-        delta_ab = (np.median(dst_small_lab[..., 1:][f_pix], axis=0) - np.median(post_lut_small_lab[..., 1:][f_pix], axis=0)).astype(np.float32)
-        all_face_entries.append((
-            float(fw * fh),
-            float(np.count_nonzero(f_pix)),
-            delta_ab,
-            post_lut_small_lab[..., 0][f_pix],
-            dst_small_lab[..., 0][f_pix],
-            post_lut_small_lab[..., 1:][f_pix],
-            dst_small_lab[..., 1:][f_pix],
-            src_hp[f_pix],
-            dst_hp[f_pix],
-            ctx_f[0],
-            ctx_f[1],
-            ctx_f[2],
-        ))
-
-    skin_c_curve = ones_c.copy()
-    global_flat_c = 1.0
-    global_calm_w = 0.0
-    if all_face_entries:
-        main_entries = [e for e in all_face_entries if e[0] >= 600.0]
-        use_entries = main_entries if main_entries else all_face_entries
-        weights_f = np.array([e[1] for e in use_entries], np.float32)
-        deltas_a = np.array([float(e[2][0]) for e in use_entries], np.float32)
-        deltas_b = np.array([float(e[2][1]) for e in use_entries], np.float32)
-        med_ab = np.array([
-            _weighted_median_1d(deltas_a, weights_f),
-            _weighted_median_1d(deltas_b, weights_f),
-        ], np.float32)
-        global_skin_ab = np.clip(med_ab * (0.85 * s), [-4.5, -5.0], [4.5, 4.5]).astype(np.float32)
-        src_skin_ls = [e[3] for e in use_entries]
-        dst_skin_ls = [e[4] for e in use_entries]
-        global_flat_c = float(np.median([_face_flat_c(e[3], e[4], s) for e in use_entries]))
-        global_calm_w = float(np.median([
-            _face_skin_calm_weight(e[3], e[4], e[5] + global_skin_ab[None, :], e[7], e[8], s, e[9], e[10], e[11])
-            for e in use_entries
-        ]))
-
-        # Learn luminance-dependent skin chroma roll-off curve across 4 L* quartile bands
-        src_l_c = np.concatenate(src_skin_ls)
-        src_ab_adj = np.concatenate([e[5] for e in use_entries], axis=0) + global_skin_ab[None, :]
-        dst_ab_c = np.concatenate([e[6] for e in use_entries], axis=0)
-        src_c_all = np.hypot(src_ab_adj[:, 0], src_ab_adj[:, 1])
-        dst_c_all = np.hypot(dst_ab_c[:, 0], dst_ab_c[:, 1])
-        if src_l_c.size >= 120:
-            q_edges = np.percentile(src_l_c, [0, 25, 50, 75, 100])
-            l_mids, r_bands = [], []
-            for bi in range(4):
-                lo_e, hi_e = q_edges[bi], q_edges[bi + 1]
-                band = (src_l_c >= lo_e) & (src_l_c <= hi_e if bi == 3 else src_l_c < hi_e)
-                if int(np.count_nonzero(band)) < 20:
-                    continue
-                l_mid = float(np.median(src_l_c[band]))
-                r_raw = float(np.median(dst_c_all[band])) / max(float(np.median(src_c_all[band])), 4.0)
-                r_band = float(np.clip(1.0 + (r_raw - 1.0) * (0.85 * s), 0.78, 1.02))
-                l_mids.append(l_mid)
-                r_bands.append(r_band)
-            if len(l_mids) >= 2:
-                lm_arr = np.asarray(l_mids, np.float32)
-                rb_arr = np.asarray(r_bands, np.float32)
-                xu_c, ui_c = np.unique(lm_arr, return_index=True)
-                curve_c = np.interp(L_GRID, xu_c, rb_arr[ui_c]).astype(np.float32)
-                curve_c = cv2.GaussianBlur(curve_c.reshape(1, -1), (0, 0), 8.0).ravel()
-                fade_c = _smoothstep((L_GRID - 18.0) / 10.0) * _smoothstep((94.0 - L_GRID) / 10.0)
-                skin_c_curve = (1.0 + (curve_c - 1.0) * fade_c).astype(np.float32)
-    else:
-        global_skin_ab = np.zeros(2, np.float32)
-        src_skin_ls = []
-        dst_skin_ls = []
-
-    skin_l_curve = zero_l
-    if src_skin_ls:
-        src_l_all = np.concatenate(src_skin_ls)
-        dst_l_all = np.concatenate(dst_skin_ls)
-        if src_l_all.size >= 120:
-            qs_sk = np.array([0, 15, 35, 50, 65, 85, 100], np.float32)
-            px_sk = np.percentile(src_l_all, qs_sk)
-            py_sk = np.percentile(dst_l_all, qs_sk)
-            delta_sk = np.clip(py_sk - px_sk, -3.2, 5.2) * (0.62 * s)
-            xu_sk, ui_sk = np.unique(px_sk, return_index=True)
-            d_sk = np.interp(L_GRID, xu_sk, delta_sk[ui_sk]).astype(np.float32)
-            d_sk = cv2.GaussianBlur(d_sk.reshape(1, -1), (0, 0), 7.5).ravel()
-            tot_sk = _bounded_slope_1d(L_GRID + d_sk, min_slope=0.65, max_slope=1.38)
-            fade_sk = _smoothstep((L_GRID - 16.0) / 10.0) * _smoothstep((92.0 - L_GRID) / 10.0)
-            skin_l_curve = (np.clip(tot_sk - L_GRID, -3.2, 5.2) * fade_sk).astype(np.float32)
-
-    claimed_faces: set[int] = set()
-    if persons:
-        raw_entries: list[dict[str, Any]] = []
-        for p in persons:
-            pm = cv2.resize(p["matte"], (w, h), interpolation=cv2.INTER_AREA)
-            solid = pm > 0.60
-            if int(np.count_nonzero(solid)) < max(350, int(0.012 * h * w)):
-                continue
-            src_l = post_lut_small_lab[..., 0][solid]
-            dst_l = dst_small_lab[..., 0][solid]
-            qs = np.array([0, 8, 20, 40, 60, 80, 92, 97, 100], np.float32)
-            px = np.percentile(src_l, qs)
-            py = np.percentile(dst_l, qs)
-            cap_drop = np.interp(px, [0, 30, 68, 85, 100], [3.5, 5.0, 5.0, 3.5, 1.0])
-            cap_lift = np.interp(px, [0, 20, 48, 66, 78, 90, 100], [1.5, 5.5, 8.0, 6.0, 3.5, 0.8, 0.0])
-            delta_l = np.clip(py - px, -cap_drop, cap_lift) * (0.55 * s)
-            xu, u_idx = np.unique(px, return_index=True)
-            d_curve = np.interp(L_GRID, xu, delta_l[u_idx]).astype(np.float32)
-            d_curve = cv2.GaussianBlur(d_curve.reshape(1, -1), (0, 0), 7.0).ravel()
-            tot = _bounded_slope_1d(L_GRID + d_curve, min_slope=0.45, max_slope=1.55)
-            d_curve = np.clip(tot - L_GRID, -5.0, 7.5).astype(np.float32)
-
-            person_deltas = []
-            person_flats = []
-            person_calms = []
-            for idx_f, (fx, fy, fw, fh) in enumerate(face_boxes):
-                cx, cy = int(fx + 0.5 * fw), int(fy + 0.5 * fh)
-                if 0 <= cx < w and 0 <= cy < h and pm[cy, cx] > 0.45:
-                    claimed_faces.add(idx_f)
-                    f_pix = _face_skin_mask(fx, fy, fw, fh, solid)
-                    if f_pix is not None:
-                        person_deltas.append(
-                            (np.median(dst_small_lab[..., 1:][f_pix], axis=0) - np.median(post_lut_small_lab[..., 1:][f_pix], axis=0)).astype(np.float32)
-                        )
-                        person_flats.append(_face_flat_c(post_lut_small_lab[..., 0][f_pix], dst_small_lab[..., 0][f_pix], s))
-                        ctx_f = face_ctx_cache.get(idx_f) or _face_context_metrics(fx, fy, fw, fh, f_pix)
-                        person_calms.append(
-                            _face_skin_calm_weight(
-                                post_lut_small_lab[..., 0][f_pix],
-                                dst_small_lab[..., 0][f_pix],
-                                post_lut_small_lab[..., 1:][f_pix] + global_skin_ab[None, :],
-                                src_hp[f_pix],
-                                dst_hp[f_pix],
-                                s,
-                                ctx_f[0],
-                                ctx_f[1],
-                                ctx_f[2],
-                            )
-                        )
-            raw_delta = np.mean(person_deltas, axis=0).astype(np.float32) if person_deltas else None
-            p_flat_c = float(np.median(person_flats)) if person_flats else global_flat_c
-            c_scale = float(np.clip(p_flat_c / max(global_flat_c, 0.85), 0.93, 1.03))
-            calm_w = float(np.median(person_calms)) if person_calms else global_calm_w
-            raw_entries.append({
-                "index": p["index"],
-                "l_curve": d_curve,
-                "raw_delta": raw_delta,
-                "c_scale": c_scale,
-                "calm_w": calm_w,
-                "matte": p["matte"],
-            })
-
-        for e in raw_entries:
-            if e["raw_delta"] is not None:
-                scaled = e["raw_delta"] * (0.88 * s)
-                skin_shift = (np.clip(scaled - global_skin_ab, [-5.5, -5.5], [5.5, 5.5]) * 0.85).astype(np.float32)
-            else:
-                skin_shift = np.zeros(2, np.float32)
-            calibrations.append({
-                "index": e["index"],
-                "l_curve": e["l_curve"],
-                "skin_shift": skin_shift,
-                "c_scale": e["c_scale"],
-                "calm_w": e["calm_w"],
-                "matte": e["matte"],
-            })
-
-    # Soft Gaussian calibrations for real midground/background faces not claimed by Vision person mattes
-    for idx_f, (fx, fy, fw, fh) in enumerate(face_boxes):
-        if idx_f in claimed_faces or (float(fw) * float(fh)) < 400.0:
-            continue
-        f_pix = face_valid_pix.get(idx_f)
-        if f_pix is None or int(np.count_nonzero(f_pix)) < 40:
-            continue
-        ab_delta = np.clip(
-            (np.median(dst_small_lab[..., 1:][f_pix], axis=0) - np.median(post_lut_small_lab[..., 1:][f_pix], axis=0)) * (0.78 * s),
-            [-4.2, -4.2],
-            [4.2, 4.2],
-        ).astype(np.float32)
-        l_delta = float(np.clip(
-            (float(np.median(dst_small_lab[..., 0][f_pix])) - float(np.median(post_lut_small_lab[..., 0][f_pix]))) * (0.50 * s),
-            -2.5,
-            3.5,
-        ))
-        flat_c = _face_flat_c(post_lut_small_lab[..., 0][f_pix], dst_small_lab[..., 0][f_pix], s)
-        ctx_f = face_ctx_cache.get(idx_f) or _face_context_metrics(fx, fy, fw, fh, f_pix)
-        bg_calm_w = _face_skin_calm_weight(
-            post_lut_small_lab[..., 0][f_pix],
-            dst_small_lab[..., 0][f_pix],
-            post_lut_small_lab[..., 1:][f_pix] + ab_delta[None, :],
-            src_hp[f_pix],
-            dst_hp[f_pix],
-            s,
-            ctx_f[0],
-            ctx_f[1],
-            ctx_f[2],
-        )
-        bg_face_cals.append({
-            "cx_n": float((fx + 0.5 * fw) / max(w, 1)),
-            "cy_n": float((fy + 0.60 * fh) / max(h, 1)),
-            "rx_n": float(max(1.05 * fw / max(w, 1), 0.02)),
-            "ry_n": float(max(1.20 * fh / max(h, 1), 0.025)),
-            "ab_shift": ab_delta,
-            "l_shift": l_delta,
-            "flat_c": flat_c,
-            "calm_w": bg_calm_w,
-        })
-
-    return calibrations, global_skin_ab, skin_l_curve, skin_c_curve, global_flat_c, global_calm_w, bg_face_cals
 
 
 def _measure_region_sat_white(src_lab: np.ndarray, dst_lab: np.ndarray, mask: np.ndarray) -> tuple[float, np.ndarray]:
@@ -1251,10 +955,14 @@ def _run_coreml_pre_denoise(
     denoise_bin: Path,
     denoise_model: Path,
     texture_keep: float = 0.22,
+    noise_index: float | None = None,
 ) -> tuple[np.ndarray | None, dict[str, Any]]:
     """Run native Apple CoreML pre-LUT denoiser on lifted uint16 RGB image inside a temporary dir."""
     h, w = lifted_u16.shape[:2]
     denoise_strength = float(np.clip(0.55 + 0.07 * np.log2(max(prelim_iso, 1200.0) / 1000.0), 0.55, 0.90))
+    if noise_index is not None:
+        # 2026-12-15: strength follows the MEASURED noise, not the ISO alone: just above the threshold only gently
+        denoise_strength = float(min(denoise_strength, np.clip(0.38 + 0.22 * (float(noise_index) - 1.0), 0.38, 0.90)))
     with tempfile.TemporaryDirectory(prefix="nh_cden_") as tmp:
         tmp_dir = Path(tmp)
         in_bin = tmp_dir / "in.rgb16"
@@ -1294,643 +1002,928 @@ def _run_coreml_pre_denoise(
             return None, {"mode": "opencv_fallback", "fallback": str(exc)}
 
 
-def render_with_reference(
-    raw_path: Path,
-    reference_path: Path,
-    output_jpg: Path,
-    output_tiff: Path | None = None,
-    strength: float = 1.0,
-    allow_crop: bool = True,
-    raw_decode_bin: Path | None = None,
-    overrides_dir: Path | None = None,
-    vision_masks_bin: Path | None = None,
-    denoise_bin: Path | None = None,
-    denoise_model: Path | None = None,
-    progress_cb: Callable[[str], None] | None = None,
-    abort_if_blurry_post_denoise: bool = False,
-) -> dict:
-    """Develop `raw_path` at full resolution and transfer look/crop via high-res masks + 3D LUT + Pre-LUT denoise."""
-    t_start = time.time()
-    output_jpg.parent.mkdir(parents=True, exist_ok=True)
-    meta_exif = read_exif_metadata(raw_path)
-    full = develop_raw_linear_u16(
-        raw_path, half=False, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
-    )
-    rh, rw = full.shape[:2]
-    sc = min(1.0, 1024.0 / max(rh, rw, 1))
-    base_small_lin = cv2.resize(full, (max(1, round(rw * sc)), max(1, round(rh * sc))), interpolation=cv2.INTER_AREA).astype(np.float32) / 65535.0
-    precond_params = fit_linear_precondition_params(base_small_lin)
-    exposure = float(precond_params["gain_e"])
-    base_small = np.uint8(np.round(apply_linear_precondition(base_small_lin, precond_params) * 255.0))
+def _color_tighten_matte(rgb_u8: np.ndarray, fg: np.ndarray, radius: int = 14) -> np.ndarray:
+    """Pull the soft silhouette band of a person matte back onto pixels that really look like the person.
 
-    with Image.open(reference_path) as image:
-        ref = np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
+    Inside the gray transition band every pixel is compared with the local foreground colour and the local
+    background colour (normalised box means of confident fg / bg pixels). Pixels that clearly carry the
+    background colour lose their foreground weight, so the foreground grade (curve + LUT) can no longer
+    paint a bright / warm halo onto the background. Hair wisps (colour in between) keep a partial weight.
+    The matte is only ever reduced, never grown.
+    """
+    h, w = fg.shape[:2]
+    if rgb_u8.shape[:2] != (h, w):
+        rgb_u8 = cv2.resize(rgb_u8, (w, h), interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(rgb_u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    lab[..., 0] *= 0.55
+    k = (2 * radius + 1, 2 * radius + 1)
+    wf = (fg > 0.92).astype(np.float32)
+    wb = (fg < 0.05).astype(np.float32)
+    df = cv2.boxFilter(wf, cv2.CV_32F, k, normalize=False, borderType=cv2.BORDER_REFLECT)
+    db = cv2.boxFilter(wb, cv2.CV_32F, k, normalize=False, borderType=cv2.BORDER_REFLECT)
+    mf = cv2.boxFilter(lab * wf[..., None], cv2.CV_32F, k, normalize=False, borderType=cv2.BORDER_REFLECT) / np.maximum(df[..., None], 1e-3)
+    mb = cv2.boxFilter(lab * wb[..., None], cv2.CV_32F, k, normalize=False, borderType=cv2.BORDER_REFLECT) / np.maximum(db[..., None], 1e-3)
+    d_f = np.linalg.norm(lab - mf, axis=-1)
+    d_b = np.linalg.norm(lab - mb, axis=-1)
+    sep = np.linalg.norm(mf - mb, axis=-1)
+    t_fg = d_b / np.maximum(d_f + d_b, 1e-3)
+    band = np.clip(np.minimum(fg, 1.0 - fg) / 0.12, 0.0, 1.0)
+    conf = _smoothstep((sep - 9.0) / 14.0) * np.clip((df - 12.0) / 40.0, 0.0, 1.0) * np.clip((db - 12.0) / 40.0, 0.0, 1.0)
+    keep = _smoothstep((t_fg - 0.30) / 0.42)
+    m = np.clip(conf * band, 0.0, 1.0)
+    out = fg * (1.0 - m * (1.0 - keep))
+    out = cv2.GaussianBlur(out.astype(np.float32), (0, 0), 0.9)
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
 
-    registration = None
-    rotation = 0.0
-    if allow_crop:
-        try:
-            rect_small, ref_rect, registration = detect_crop(base_small, ref)
-            sx0, sy0, sx1, sy1 = rect_small
-            rx0, ry0, rx1, ry1 = ref_rect
-            rotation = float(registration["rotation_deg"])
-        except Exception as exc:
-            registration = {"fallback": str(exc)}
-            sx0, sy0, sx1, sy1 = 0, 0, base_small.shape[1], base_small.shape[0]
-            rx0, ry0, rx1, ry1 = 0, 0, ref.shape[1], ref.shape[0]
-    else:
-        sx0, sy0, sx1, sy1 = 0, 0, base_small.shape[1], base_small.shape[0]
-        rx0, ry0, rx1, ry1 = 0, 0, ref.shape[1], ref.shape[0]
 
-    if abs(rotation) > 0.15 and registration and "source_to_reference_affine" in registration:
-        full = align_rotated_raw(full, base_small.shape, [rx0, ry0, rx1, ry1], registration["source_to_reference_affine"])
-    else:
-        bx, by = base_small.shape[1], base_small.shape[0]
-        x0, x1 = round(sx0 / bx * rw), round(sx1 / bx * rw)
-        y0, y1 = round(sy0 / by * rh), round(sy1 / by * rh)
-        full = full[y0:y1, x0:x1]
 
-    ref_crop = ref[ry0:ry1, rx0:rx1]
-    h, w = full.shape[:2]
-    sw, sh = ref_crop.shape[1], ref_crop.shape[0]
 
-    if progress_cb is not None:
-        progress_cb("mask")
-    vis_u8 = np.uint8(
-        np.round(
-            apply_linear_precondition(
-                cv2.resize(full, (min(w, 1024), max(1, round(h * min(1.0, 1024.0 / max(h, w, 1))))), interpolation=cv2.INTER_AREA).astype(np.float32) / 65535.0,
-                precond_params,
-            )
-            * 255.0
-        )
-    )
-    vis_lab = cv2.cvtColor(vis_u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
-    vis_lab[..., 0] = np.power(np.clip(vis_lab[..., 0] / 100.0, 0.0, 1.0), 0.78) * 100.0
-    vis_u8 = np.uint8(np.clip(cv2.cvtColor(vis_lab, cv2.COLOR_LAB2RGB) * 255.0, 0, 255))
-    mask_bundle = rm.build_highres_masks(vis_u8, cache_dir=None, vision_bin=vision_masks_bin)
-    del vis_lab, vis_u8
-
-    fg_work = mask_bundle["fg_matte"]
-    persons = mask_bundle["persons"]
-
-    src_small16 = cv2.resize(full, (sw, sh), interpolation=cv2.INTER_AREA)
-    fg_small = cv2.resize(fg_work, (sw, sh), interpolation=cv2.INTER_AREA)
-    src_small_01 = apply_linear_precondition(src_small16.astype(np.float32) / 65535.0, precond_params)
-    dst_small_01 = ref_crop.astype(np.float32) / 255.0
-    raw_small_lab = cv2.cvtColor(src_small_01, cv2.COLOR_RGB2LAB)
-
-    s = float(np.clip(strength, 0.0, 1.0))
-
-    # Stage 2a: Physical linear-light foreground exposure match via strictly monotonic rational curve
-    fg_ev_region = fg_small > 0.65
-    if int(np.count_nonzero(fg_ev_region)) < 400:
-        fg_ev_region = np.ones((sh, sw), dtype=bool)
-    lum_w = np.array([0.2126, 0.7152, 0.0722], np.float32)
-    src_lin_y = (_srgb_to_linear(src_small_01) @ lum_w)[fg_ev_region]
-    dst_lin_y = (_srgb_to_linear(dst_small_01) @ lum_w)[fg_ev_region]
-    evs = [
-        np.log2(max(float(np.percentile(dst_lin_y, q)), 0.008) / max(float(np.percentile(src_lin_y, q)), 0.003))
-        for q in (50, 70, 85)
-    ]
-    lin_ev_blend = 0.90 * (0.45 + 0.55 * s)
-    fg_ev_gain = float(2.0 ** np.clip(np.median(evs) * lin_ev_blend, -0.8, 2.5))
-    src_small_lifted = _apply_filmic_linear_gain(src_small_01, fg_ev_gain)
-
-    # Pre-LUT Neural Denoising BEFORE Stage 2b/3/4 ONLY when fast flat-patch sensor noise check confirms real noise
-    full_is_lifted = False
-    orig_grain_i8: np.ndarray | None = None
-    noise_stats = measure_sensor_noise(full, precond_params, fg_ev_gain)
-    raw_exif_iso = float(meta_exif.get("iso") or 0.0)
-    noise_needed = bool(noise_stats.get("noiseIndex", 0.0) >= 1.0 or raw_exif_iso >= 2500.0)
-    denoiser_meta: dict[str, Any] = {"mode": "skipped_clean", **noise_stats}
-    resolved_denoise_bin = find_photo_denoise_bin(denoise_bin)
-    resolved_denoise_model = find_photo_denoise_model(denoise_model)
-    prelim_iso = estimate_effective_iso(
-        raw_exif_iso,
-        float(exposure) * fg_ev_gain,
-        np.uint16(np.round(np.clip(src_small_lifted, 0.0, 1.0) * 65535.0)),
-    )
-    if noise_needed and prelim_iso >= 1000.0:
-        if resolved_denoise_bin is not None and resolved_denoise_model is not None:
-            if progress_cb is not None:
-                progress_cb("denoise")
-            lifted_u16 = np.empty((h, w, 3), dtype=np.uint16)
-            band_h = 512
-            band_jobs = [(y, min(h, y + band_h)) for y in range(0, h, band_h)]
-
-            def _precond_band(yb: tuple[int, int]) -> None:
-                y0_b, y1_b = yb
-                blk = apply_linear_precondition(full[y0_b:y1_b].astype(np.float32) / 65535.0, precond_params)
-                blk = _apply_filmic_linear_gain(blk, fg_ev_gain)
-                lifted_u16[y0_b:y1_b] = np.uint16(np.round(np.clip(blk, 0.0, 1.0) * 65535.0))
-
-            with ThreadPoolExecutor(max_workers=min(8, max(1, (os.cpu_count() or 2)))) as pool:
-                list(pool.map(_precond_band, band_jobs))
-            clean_u16, d_meta = _run_coreml_pre_denoise(
-                lifted_u16, prelim_iso, resolved_denoise_bin, resolved_denoise_model, texture_keep=0.22
-            )
-            if clean_u16 is not None and prelim_iso >= 5000.0:
-                orig_y = (
-                    0.2126 * lifted_u16[..., 0].astype(np.float32)
-                    + 0.7152 * lifted_u16[..., 1].astype(np.float32)
-                    + 0.0722 * lifted_u16[..., 2].astype(np.float32)
-                ) * (100.0 / 65535.0)
-                cln_y = (
-                    0.2126 * clean_u16[..., 0].astype(np.float32)
-                    + 0.7152 * clean_u16[..., 1].astype(np.float32)
-                    + 0.0722 * clean_u16[..., 2].astype(np.float32)
-                ) * (100.0 / 65535.0)
-                diff_y = orig_y - cln_y
-                fine_y = diff_y - cv2.GaussianBlur(diff_y, (0, 0), 1.4)
-                mad_y = max(float(np.median(np.abs(fine_y[::4, ::4]))) * 1.4826, 0.25)
-                orig_grain_i8 = np.clip(np.round((fine_y / mad_y) * 32.0), -112, 112).astype(np.int8)
-                del orig_y, cln_y, diff_y, fine_y
-            del lifted_u16
-            denoiser_meta = {**d_meta, **noise_stats}
-            if clean_u16 is not None:
-                if abort_if_blurry_post_denoise:
-                    chk_u8 = (clean_u16 >> 8).astype(np.uint8)
-                    pd_res = measure_denoised_sharpness_rgb(chk_u8)
-                    del chk_u8
-                    if not pd_res.get("keep", True):
-                        return {
-                            "abortedBlurryPostDenoise": True,
-                            "postDenoiseSharpness": pd_res,
-                            "outputFile": None,
-                            "elapsedSeconds": round(time.time() - t_start, 2),
-                        }
-                full = clean_u16
-                full_is_lifted = True
-                src_small_lifted = cv2.resize(full, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32) / 65535.0
-        else:
-            denoiser_meta = {"mode": "opencv_pre_lut", **noise_stats}
-
-    src_small_lab = cv2.cvtColor(src_small_lifted, cv2.COLOR_RGB2LAB)
-    dst_small_lab = cv2.cvtColor(dst_small_01, cv2.COLOR_RGB2LAB)
-
-    # Stage 2b: Foreground-priority curve + direct backlit-safe background curve
-    fg_curve = _fit_foreground_priority_curve(
-        src_small_lab[..., 0], raw_small_lab[..., 0], dst_small_lab[..., 0], fg_small, s
-    )
-    bg_curve = _fit_bg_tone_curve_direct(
-        src_small_lab[..., 0], raw_small_lab[..., 0], dst_small_lab[..., 0], fg_small, s
-    )
-    if bg_curve is None:
-        bg_curve = fg_curve
-
-    toned_small_lab = src_small_lab.copy()
-    l_in_s = src_small_lab[..., 0]
-    l_out_s = np.clip(
-        fg_small * np.interp(l_in_s, L_GRID, fg_curve)
-        + (1.0 - fg_small) * np.interp(l_in_s, L_GRID, bg_curve),
-        0.0,
-        100.0,
-    ).astype(np.float32)
-    c_scale_s = np.where(
-        l_out_s < l_in_s,
-        np.clip((l_out_s + 4.0) / (l_in_s + 4.0), 0.25, 1.0),
-        np.clip((l_out_s + 10.0) / (l_in_s + 10.0), 1.0, 1.45),
-    )
-    toned_small_lab[..., 0] = l_out_s
-    toned_small_lab[..., 1:] *= c_scale_s[..., None]
-
-    # Stage 3: Cohesive Dual 65^3 3D Lab LUTs anchored to a balanced Shared Scene LUT
-    valid = (
-        (toned_small_lab[..., 0] > 1.0)
-        & (toned_small_lab[..., 0] < 98.0)
-        & (dst_small_lab[..., 0] > 0.8)
-        & (dst_small_lab[..., 0] < 99.0)
-    )
-    fg_pix = valid & (fg_small > 0.62)
-    bg_pix = valid & (fg_small < 0.22)
-    max_delta = (18.0, 28.0, 36.0)
-    fg_l_weight = 0.68
-    bg_l_weight = 0.26
-
-    # Emphasize true inner-face skin pixels in Stage 3 so clothing colors never outvote skin hue
-    face_skin_small = np.zeros((sh, sw), dtype=bool)
-    ref_s_u8 = ref_crop if ref_crop.shape[:2] == (sh, sw) else cv2.resize(ref_crop, (sw, sh), interpolation=cv2.INTER_AREA)
-    for fx, fy, fw, fh in _detect_yunet_faces(ref_s_u8, min_area=250, score_threshold=0.50):
-        ell = _face_inner_ellipse(sh, sw, fx, fy, fw, fh, x_pad=0.18, y_pad=0.18)
-        if ell is not None:
-            face_skin_small |= ell
-    face_skin_small &= (
-        (_strict_skin_mask(dst_small_lab) > 0.35)
-        & (dst_small_lab[..., 0] > 18.0) & (dst_small_lab[..., 0] < 92.0)
-        & (dst_small_lab[..., 1] > 2.0) & (dst_small_lab[..., 2] > 1.0)
-        & (np.abs(dst_small_lab[..., 0] - toned_small_lab[..., 0]) < 32.0)
-    )
-
-    def _outlier_weights(pts_s: np.ndarray, pts_d: np.ndarray) -> np.ndarray:
-        bad = (
-            ((pts_s[:, 0] > 72.0) & (pts_d[:, 0] < pts_s[:, 0] - 28.0))
-            | ((pts_s[:, 0] < 20.0) & (pts_d[:, 0] > pts_s[:, 0] + 52.0))
-            | ((pts_s[:, 0] < 42.0) & (pts_s[:, 2] > 3.0) & (pts_d[:, 2] < pts_s[:, 2] - 18.0) & (pts_d[:, 2] < -10.0))
-        )
-        return np.where(bad, 0.05, 1.0).astype(np.float32)
-
-    if int(np.count_nonzero(fg_pix)) >= 400 and int(np.count_nonzero(bg_pix)) >= 400:
-        pts_fg_s = toned_small_lab[fg_pix].reshape(-1, 3)
-        pts_fg_d = dst_small_lab[fg_pix].reshape(-1, 3)
-        pts_bg_s = toned_small_lab[bg_pix].reshape(-1, 3)
-        pts_bg_d = dst_small_lab[bg_pix].reshape(-1, 3)
-
-        fg_skin_boost = np.where(face_skin_small[fg_pix], 5.0, 1.0).astype(np.float32)
-        bg_skin_boost = np.where(face_skin_small[bg_pix], 4.0, 1.0).astype(np.float32)
-        fg_out_w = _outlier_weights(pts_fg_s, pts_fg_d) * fg_skin_boost
-        bg_out_w = _outlier_weights(pts_bg_s, pts_bg_d) * bg_skin_boost
-        w_sh_fg = np.full(len(pts_fg_s), 0.50 / max(len(pts_fg_s), 1) * 20000.0, np.float32) * fg_out_w
-        w_sh_bg = np.full(len(pts_bg_s), 0.50 / max(len(pts_bg_s), 1) * 20000.0, np.float32) * bg_out_w
-        w_fg = np.ones(len(pts_fg_s), np.float32) * (20000.0 / max(len(pts_fg_s), 1)) * fg_out_w
-        w_bg = np.ones(len(pts_bg_s), np.float32) * (20000.0 / max(len(pts_bg_s), 1)) * bg_out_w
-
-        with ThreadPoolExecutor(max_workers=3) as lut_pool:
-            fut_sh = lut_pool.submit(
-                lut3d.learn_multiscale_lut,
-                np.vstack([pts_fg_s, pts_bg_s]),
-                np.vstack([pts_fg_d, pts_bg_d]),
-                np.concatenate([w_sh_fg, w_sh_bg]),
-                max_delta=max_delta,
-                l_weight=0.35,
-            )
-            fut_fg = lut_pool.submit(
-                lut3d.learn_multiscale_lut,
-                pts_fg_s,
-                pts_fg_d,
-                w_fg,
-                max_delta=max_delta,
-                l_weight=fg_l_weight,
-            )
-            fut_bg = lut_pool.submit(
-                lut3d.learn_multiscale_lut,
-                pts_bg_s,
-                pts_bg_d,
-                w_bg,
-                max_delta=max_delta,
-                l_weight=bg_l_weight,
-            )
-            lut_shared = fut_sh.result()["lut"]
-            fg_res = fut_fg.result()
-            bg_res = fut_bg.result()
-
-        lut_fg_raw = fg_res["lut"]
-        fg_sup = fg_res["support"]
-        occ_fg = fg_sup[fg_sup > 0.02]
-        k_fg = max(float(np.percentile(occ_fg, 12)) if occ_fg.size else 0.5, 0.15)
-        w_fg_own = (fg_sup / (fg_sup + k_fg))[..., None]
-        diff_fg = np.clip(lut_fg_raw - lut_shared, [-12.0, -20.0, -24.0], [12.0, 20.0, 24.0])
-        lut_fg = lut_shared + w_fg_own * diff_fg
-
-        lut_bg_raw = bg_res["lut"]
-        bg_sup = bg_res["support"]
-        occ_bg = bg_sup[bg_sup > 0.02]
-        k_bg = max(float(np.percentile(occ_bg, 12)) if occ_bg.size else 0.5, 0.15)
-        w_bg_own = (bg_sup / (bg_sup + k_bg))[..., None]
-        diff_bg = np.clip(lut_bg_raw - lut_shared, [-12.0, -20.0, -24.0], [12.0, 20.0, 24.0])
-        lut_bg = lut_shared + w_bg_own * diff_bg
-    else:
-        pts_src_all = toned_small_lab[valid].reshape(-1, 3)
-        pts_dst_all = dst_small_lab[valid].reshape(-1, 3)
-        if len(pts_src_all) >= 64:
-            all_skin_boost = np.where(face_skin_small[valid], 5.0, 1.0).astype(np.float32)
-            w_all = _outlier_weights(pts_src_all, pts_dst_all) * all_skin_boost
-            lut_fg = lut3d.learn_multiscale_lut(pts_src_all, pts_dst_all, w_all, max_delta=max_delta, l_weight=fg_l_weight)["lut"]
-        else:
-            lut_fg = np.zeros((lut3d.GRID, lut3d.GRID, lut3d.GRID, 3), np.float32)
-        lut_bg = lut_fg
-
-    # Simulate exact Stage 3 output + highlight shoulder on small grid before Stage 4
-    corr_fg_s = lut3d.sample_lut(lut_fg, toned_small_lab.reshape(-1, 3)).reshape(toned_small_lab.shape)
-    corr_bg_s = lut3d.sample_lut(lut_bg, toned_small_lab.reshape(-1, 3)).reshape(toned_small_lab.shape)
-    post_lut_small = toned_small_lab + (corr_fg_s * fg_small[..., None] + corr_bg_s * (1.0 - fg_small)[..., None]) * s
-    l_ch_s = post_lut_small[..., 0]
-    knee_s, room_s = 89.0, 9.8
-    l_new_s = np.where(l_ch_s > knee_s, knee_s + room_s * np.tanh(np.maximum(l_ch_s - knee_s, 0.0) / (room_s * 1.15)), np.maximum(l_ch_s, 0.0))
-    sh_c_s = np.where(l_ch_s > knee_s, np.clip((100.5 - l_ch_s) / np.maximum(100.5 - l_new_s, 0.5), 0.72, 1.0), 1.0)
-    post_lut_small[..., 0] = np.clip(l_new_s, 0.0, 99.0)
-    post_lut_small[..., 1:] = np.clip(post_lut_small[..., 1:] * sh_c_s[..., None], -127.0, 127.0)
-    post_lut_small = np.asarray(post_lut_small, dtype=np.float32)
-
-    # Stage 4: Global YuNet skin anchors + highlight chroma roll-off + per-person & soft midground face anchors
-    person_cals, global_skin_ab, skin_l_curve, skin_c_curve, global_flat_c, global_calm_w, bg_face_cals = _learn_person_calibrations(
-        post_lut_small, dst_small_lab, ref_crop, persons, s, raw_small_lab=raw_small_lab
-    )
-
-    fg_sat_m = fg_small > 0.62
-    bg_sat_m = fg_small < 0.22
-    if int(np.count_nonzero(fg_sat_m)) < 400:
-        fg_sat_m = np.ones((sh, sw), dtype=bool)
-    if int(np.count_nonzero(bg_sat_m)) < 400:
-        bg_sat_m = np.ones((sh, sw), dtype=bool)
-    fg_sat_raw, fg_wshift = _measure_region_sat_white(post_lut_small, dst_small_lab, fg_sat_m)
-    bg_sat_raw, bg_wshift = _measure_region_sat_white(post_lut_small, dst_small_lab, bg_sat_m)
-    fg_sat = 1.0 + (fg_sat_raw - 1.0) * s
-    bg_sat = 1.0 + (bg_sat_raw - 1.0) * s
-    fg_wshift = fg_wshift * s
-    bg_wshift = bg_wshift * s
-
-    post_lut_rgb_s = np.clip(cv2.cvtColor(post_lut_small, cv2.COLOR_LAB2RGB), 0.0, 1.0)
-    eff_iso = estimate_effective_iso(
-        float(meta_exif.get("iso") or 0.0),
-        float(exposure) * fg_ev_gain,
-        np.uint16(np.round(post_lut_rgb_s * 65535.0)),
-    )
-    denoise_iso = eff_iso * 0.90
-    # Subtle monochrome luminance micro-grain from the ORIGINAL RAW residual ONLY (zero synthetic grain)
-    grain_sigma = (
-        float(np.clip((np.log2(prelim_iso / 5000.0) / 2.4) * 0.78, 0.0, 0.78))
-        if (orig_grain_i8 is not None and noise_needed and denoiser_meta.get("mode") != "skipped_clean" and prelim_iso >= 5000.0)
-        else 0.0
-    )
-
-    if progress_cb is not None:
-        progress_cb("grade")
-
-    if output_tiff is not None:
-        output_tiff.parent.mkdir(parents=True, exist_ok=True)
-        result = tifffile.memmap(output_tiff, shape=(h, w, 3), dtype=np.uint16, photometric="rgb")
-    else:
-        result = np.empty((h, w, 3), np.uint16)
-
-    tile_size = 512
-    halo = 32
-    tiles = [(y, min(h, y + tile_size), x, min(w, x + tile_size)) for y in range(0, h, tile_size) for x in range(0, w, tile_size)]
-
-    def _remap_mask(mask_work: np.ndarray, py0: int, py1: int, px0: int, px1: int) -> np.ndarray:
-        mh, mw = mask_work.shape[:2]
-        gx = (np.arange(px0, px1, dtype=np.float32) + 0.5) / w * mw - 0.5
-        gy = (np.arange(py0, py1, dtype=np.float32) + 0.5) / h * mh - 0.5
-        mx, my = np.meshgrid(gx, gy)
-        return cv2.remap(mask_work, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
-    def _process_tile(bounds: tuple[int, int, int, int]) -> None:
-        ty0, ty1, tx0, tx1 = bounds
-        py0, py1 = max(0, ty0 - halo), min(h, ty1 + halo)
-        px0, px1 = max(0, tx0 - halo), min(w, tx1 + halo)
-
-        if full_is_lifted:
-            raw_pad = full[py0:py1, px0:px1].astype(np.float32) / 65535.0
-            lab = cv2.cvtColor(raw_pad, cv2.COLOR_RGB2LAB)
-        else:
-            raw_pre = apply_linear_precondition(full[py0:py1, px0:px1].astype(np.float32) / 65535.0, precond_params)
-            raw_pad = _apply_filmic_linear_gain(raw_pre, fg_ev_gain)
-            if noise_needed and denoise_iso >= 1000.0:
-                lab = _denoise_pre_lut_lab(raw_pad, denoise_iso)
-            else:
-                lab = cv2.cvtColor(raw_pad, cv2.COLOR_RGB2LAB)
-
-        fg_t = _remap_mask(fg_work, py0, py1, px0, px1)
-
-        # Stage 2: Foreground-priority curve + direct backlit-safe BG curve + proportional chroma scaling
-        l_in = lab[..., 0].copy()
-        l_fg = np.interp(l_in, L_GRID, fg_curve)
-        l_bg = np.interp(l_in, L_GRID, bg_curve)
-        l_out = np.clip(fg_t * l_fg + (1.0 - fg_t) * l_bg, 0.0, 99.5)
-        c_scale = np.where(
-            l_out < l_in,
-            np.clip((l_out + 4.0) / (l_in + 4.0), 0.25, 1.0),
-            np.clip((l_out + 10.0) / (l_in + 10.0), 1.0, 1.45),
-        )
-        lab[..., 0] = l_out
-        lab[..., 1:] *= c_scale[..., None]
-
-        # Stage 3: Dual multi-scale 3D Lab LUT
-        flat = lab.reshape(-1, 3)
-        c_fg = lut3d.sample_lut(lut_fg, flat).reshape(lab.shape)
-        c_bg = lut3d.sample_lut(lut_bg, flat).reshape(lab.shape)
-        lab += (c_fg * fg_t[..., None] + c_bg * (1.0 - fg_t)[..., None]) * s
-
-        # Highlight soft shoulder above L* = 89 with proportional chroma scaling so compressed highlights never concentrate dark pigment
-        l_ch = lab[..., 0]
-        knee, room = 89.0, 9.8
-        l_new = np.where(l_ch > knee, knee + room * np.tanh(np.maximum(l_ch - knee, 0.0) / (room * 1.15)), np.maximum(l_ch, 0.0))
-        sh_c_scale = np.where(l_ch > knee, np.clip((100.5 - l_ch) / np.maximum(100.5 - l_new, 0.5), 0.72, 1.0), 1.0)
-        lab[..., 0] = l_new
-        lab[..., 1:] *= sh_c_scale[..., None]
-
-        # Stage 4: Hue-wedged global skin-tone anchor + per-person residual + soft midground face calibration
-        strict_skin = _strict_skin_mask(lab)
-        if float(np.max(np.abs(global_skin_ab))) > 0.05:
-            lab[..., 1:] = np.clip(
-                lab[..., 1:] + (fg_t * strict_skin)[..., None] * global_skin_ab[None, None, :],
-                -127.0,
-                127.0,
-            )
-        if float(np.max(np.abs(skin_l_curve))) > 0.05:
-            skin_w = fg_t * strict_skin
-            l_before = lab[..., 0].copy()
-            l_after = np.clip(l_before + skin_w * np.interp(l_before, L_GRID, skin_l_curve), 0.0, 98.5)
-            c_sc = np.where(
-                l_after > l_before,
-                np.clip((100.0 - l_after) / np.maximum(100.0 - l_before, 1.0), 0.84, 1.0),
-                np.clip((l_after + 10.0) / np.maximum(l_before + 10.0, 1.0), 0.90, 1.0),
-            )
-            lab[..., 0] = l_after
-            lab[..., 1:] *= (1.0 + (c_sc - 1.0) * skin_w)[..., None]
-        fg_calm_map: np.ndarray | float = global_calm_w
-        if person_cals:
-            dl_sum = np.zeros(lab.shape[:2], np.float32)
-            dc_sum = np.zeros((*lab.shape[:2], 2), np.float32)
-            dc_flat_sum = np.zeros(lab.shape[:2], np.float32)
-            fg_calm_num = np.zeros(lab.shape[:2], np.float32)
-            w_sum = np.zeros(lab.shape[:2], np.float32)
-            for pc in person_cals:
-                pm_t = _remap_mask(pc["matte"], py0, py1, px0, px1)
-                if float(pm_t.max()) < 0.02:
-                    continue
-                dl_sum += pm_t * np.interp(lab[..., 0], L_GRID, pc["l_curve"])
-                dc_sum += (pm_t * strict_skin)[..., None] * pc["skin_shift"][None, None, :]
-                dc_flat_sum += (pm_t * strict_skin) * (pc["c_scale"] - 1.0)
-                fg_calm_num += pm_t * pc["calm_w"]
-                w_sum += pm_t
-            denom = np.maximum(w_sum, 1.0)
-            lab[..., 0] = np.clip(lab[..., 0] + dl_sum / denom, 0.0, 98.8)
-            p_flat_mult = 1.0 + dc_flat_sum / denom
-            lab[..., 1:] = np.clip(lab[..., 1:] * p_flat_mult[..., None] + dc_sum / denom[..., None], -127.0, 127.0)
-            fg_calm_map = np.where(
-                w_sum > 0.02,
-                (fg_calm_num + np.maximum(1.0 - w_sum, 0.0) * global_calm_w) / denom,
-                global_calm_w,
-            )
-        bg_face_skin_w = np.zeros(lab.shape[:2], np.float32)
-        bg_calm_map: np.ndarray | float = 0.0
-        if bg_face_cals:
-            x0_n, x1_n = px0 / max(w, 1), px1 / max(w, 1)
-            y0_n, y1_n = py0 / max(h, 1), py1 / max(h, 1)
-            gx_n: np.ndarray | None = None
-            gy_n: np.ndarray | None = None
-            bg_dl = np.zeros(lab.shape[:2], np.float32)
-            bg_dab = np.zeros((*lab.shape[:2], 2), np.float32)
-            bg_dflat = np.zeros(lab.shape[:2], np.float32)
-            bg_calm_num = np.zeros(lab.shape[:2], np.float32)
-            bg_wsum = np.zeros(lab.shape[:2], np.float32)
-            for bf in bg_face_cals:
-                cx_n, cy_n = bf["cx_n"], bf["cy_n"]
-                rx_n, ry_n = bf["rx_n"], bf["ry_n"]
-                if x1_n < cx_n - 3.0 * rx_n or x0_n > cx_n + 3.0 * rx_n or y1_n < cy_n - 3.0 * ry_n or y0_n > cy_n + 3.0 * ry_n:
-                    continue
-                if gx_n is None:
-                    gx_n = ((np.arange(px0, px1, dtype=np.float32) + 0.5) / max(w, 1))[None, :]
-                    gy_n = ((np.arange(py0, py1, dtype=np.float32) + 0.5) / max(h, 1))[:, None]
-                dist2 = ((gx_n - cx_n) / rx_n) ** 2 + ((gy_n - cy_n) / ry_n) ** 2
-                gw = np.exp(-0.5 * np.minimum(dist2, 18.0)).astype(np.float32) * (1.0 - fg_t) * strict_skin
-                if float(gw.max()) < 0.02:
-                    continue
-                bg_dl += gw * bf["l_shift"]
-                bg_dab += gw[..., None] * bf["ab_shift"][None, None, :]
-                bg_dflat += gw * (bf["flat_c"] - 1.0)
-                bg_calm_num += gw * bf["calm_w"]
-                bg_wsum += gw
-            if float(bg_wsum.max()) >= 0.02:
-                denom_bf = np.maximum(bg_wsum, 1.0)
-                l_before_bf = lab[..., 0].copy()
-                l_after_bf = np.clip(l_before_bf + bg_dl / denom_bf, 0.0, 98.5)
-                bf_w = np.clip(bg_wsum, 0.0, 1.0)
-                c_sc_bf = np.where(
-                    l_after_bf > l_before_bf,
-                    np.clip((100.0 - l_after_bf) / np.maximum(100.0 - l_before_bf, 1.0), 0.84, 1.0),
-                    np.clip((l_after_bf + 10.0) / np.maximum(l_before_bf + 10.0, 1.0), 0.90, 1.0),
-                )
-                bf_flat_mult = 1.0 + bg_dflat / denom_bf
-                lab[..., 0] = l_after_bf
-                lab[..., 1:] = np.clip(
-                    lab[..., 1:] * ((1.0 + (c_sc_bf - 1.0) * bf_w) * bf_flat_mult)[..., None] + bg_dab / denom_bf[..., None],
-                    -127.0,
-                    127.0,
-                )
-                bg_face_skin_w = bf_w
-                bg_calm_map = bg_calm_num / denom_bf
-
-        # Radial (hue-preserving) skin highlight chroma roll-off + contrast/chroma-gated editorial finish
-        skin_active = np.clip(fg_t * strict_skin + bg_face_skin_w, 0.0, 1.0)
-        if float(skin_active.max()) > 0.01:
-            c_curve_mult = np.interp(lab[..., 0], L_GRID, skin_c_curve)
-            c_fg_flat = 1.0 + (global_flat_c - 1.0) * np.clip(fg_t * strict_skin, 0.0, 1.0)
-            lab[..., 1:] *= ((1.0 + (c_curve_mult - 1.0) * skin_active) * c_fg_flat)[..., None]
-            c_sk = np.hypot(lab[..., 1], lab[..., 2])
-            w_sk_hi = _smoothstep((c_sk - 24.0) / 8.0) * skin_active
-            c_sk_soft = 28.0 + np.maximum(c_sk - 28.0, 0.0) * 0.82
-            c_sk_target = np.where(c_sk > 28.0, c_sk * (1.0 - w_sk_hi) + c_sk_soft * w_sk_hi, c_sk)
-            lab[..., 1:] *= (c_sk_target / np.maximum(c_sk, 1e-6))[..., None]
-
-            # Contrast- & chroma-gated skin finish: untouched on rich well-lit faces, calm on flat/oversaturated tungsten skin
-            skin_calm_active = np.clip(fg_t * strict_skin * fg_calm_map + bg_face_skin_w * bg_calm_map, 0.0, 1.0)
-            if float(np.max(skin_calm_active)) > 0.01:
-                w_sk_a = _smoothstep((lab[..., 1] - 10.0) / 6.0) * skin_calm_active
-                a_sk_soft = 13.0 + np.maximum(lab[..., 1] - 13.0, 0.0) * 0.52
-                lab[..., 1] = np.where(lab[..., 1] > 13.0, lab[..., 1] * (1.0 - w_sk_a) + a_sk_soft * w_sk_a, lab[..., 1])
-
-                w_sk_b = _smoothstep((lab[..., 2] - 19.0) / 6.0) * skin_calm_active
-                b_sk_soft = 22.0 + np.maximum(lab[..., 2] - 22.0, 0.0) * 0.66
-                lab[..., 2] = np.where(lab[..., 2] > 22.0, lab[..., 2] * (1.0 - w_sk_b) + b_sk_soft * w_sk_b, lab[..., 2])
-
-                c_sk2 = np.hypot(lab[..., 1], lab[..., 2])
-                w_sk_c2 = _smoothstep((c_sk2 - 15.0) / 8.0) * skin_calm_active
-                c_sk2_soft = 19.0 + np.maximum(c_sk2 - 19.0, 0.0) * 0.62
-                c_sk2_t = np.where(c_sk2 > 19.0, c_sk2 * (1.0 - w_sk_c2) + c_sk2_soft * w_sk_c2, c_sk2)
-                hi_sheen = 1.0 - 0.14 * _smoothstep((lab[..., 0] - 50.0) / 26.0) * skin_calm_active
-                lab[..., 1:] *= ((c_sk2_t / np.maximum(c_sk2, 1e-6)) * hi_sheen)[..., None]
-
-        # Preserve crisp unclipped RAW micro-detail in bright highlights (attenuated at high ISO)
-        if denoise_iso < 25000.0:
-            raw_l = cv2.cvtColor(raw_pad, cv2.COLOR_RGB2LAB)[..., 0]
-            raw_detail = raw_l - cv2.GaussianBlur(raw_l, (0, 0), 2.8)
-            iso_att = float(np.clip((25000.0 - denoise_iso) / 20000.0, 0.0, 1.0))
-            hi_w = np.clip((lab[..., 0] - 82.0) / 14.0, 0.0, 1.0) * 0.30 * iso_att
-            lab[..., 0] = np.clip(lab[..., 0] + raw_detail * hi_w, 0.0, 99.0)
-
-        # Region chroma saturation + crisp neutral white anchor + skin-calibrated protection
-        chroma = np.hypot(lab[..., 1], lab[..., 2])
-        sat_t = fg_sat * fg_t + bg_sat * (1.0 - fg_t)
-        sh_s = np.clip((lab[..., 0] - 12.0) / 22.0, 0.0, 1.0)
-        neut_hue = np.clip((4.5 - np.abs(lab[..., 1])) / 3.0, 0.0, 1.0)
-        white_s = np.clip((lab[..., 0] - 38.0) / 20.0, 0.0, 1.0) * np.clip((15.0 - chroma) / 9.0, 0.0, 1.0) * neut_hue
-        neut_s = np.clip((chroma - 11.0) / 16.0, 0.0, 1.0)
-        warm_or = _smoothstep((lab[..., 1] - 5.0) / 5.0) * _smoothstep((lab[..., 2] - 5.0) / 5.0) * _smoothstep((chroma - 24.0) / 8.0)
-        sat_damped = np.where(sat_t > 1.0, 1.0 + (sat_t - 1.0) * (1.0 - 0.85 * warm_or), sat_t)
-        skin_protect = skin_active
-        eff_sat = 1.0 + (sat_damped - 1.0) * sh_s * neut_s * (1.0 - 0.85 * white_s) * (1.0 - 0.72 * skin_protect)
-        wshift = fg_wshift[None, None, :] * fg_t[..., None] + bg_wshift[None, None, :] * (1.0 - fg_t[..., None])
-        lab[..., 1:] = lab[..., 1:] * eff_sat[..., None] + wshift * white_s[..., None]
-
-        # Soft natural orange/skin chroma ceiling (prevents radioactive orange faces, hair, or walls without starving warm skin)
-        c_post = np.hypot(lab[..., 1], lab[..., 2])
-        hue_deg = np.degrees(np.arctan2(lab[..., 2], lab[..., 1])) % 360.0
-        w_hue = _smoothstep((hue_deg - 12.0) / 8.0) * _smoothstep((78.0 - hue_deg) / 8.0)
-        w_lskin = _smoothstep((lab[..., 0] - 20.0) / 8.0) * _smoothstep((90.0 - lab[..., 0]) / 8.0)
-        w_or = w_hue * w_lskin * _smoothstep((lab[..., 1] - 4.0) / 4.0) * _smoothstep((lab[..., 2] - 6.0) / 4.0)
-        c_cap = np.where(c_post > 43.0, 43.0 + 12.0 * np.tanh(np.maximum(c_post - 43.0, 0.0) / 12.0), c_post)
-        c_target = c_post * (1.0 - w_or) + c_cap * w_or
-        lab[..., 1:] *= (c_target / np.maximum(c_post, 1e-6))[..., None]
-
-        white_w = np.clip((99.5 - lab[..., 0]) / 5.0, 0.0, 1.0)
-        lab[..., 1:] *= white_w[..., None]
-        black_c_w = np.clip((lab[..., 0] - 1.0) / 7.0, 0.0, 1.0)
-        lab[..., 1:] *= black_c_w[..., None]
-
-        if full_is_lifted:
-            for ch_idx in (1, 2):
-                sm = cv2.GaussianBlur(lab[..., ch_idx], (0, 0), 0.8)
-                lab[..., ch_idx] = 0.80 * lab[..., ch_idx] + 0.20 * sm
-        elif noise_needed and denoise_iso >= 1600.0:
-            lab = _polish_post_lut_chroma(lab, dst_small_lab, (h, w), (py0, py1, px0, px1), denoise_iso)
-
-        iy0, ix0 = ty0 - py0, tx0 - px0
-        h_t, w_t = ty1 - ty0, tx1 - tx0
-        if grain_sigma > 0.02 and orig_grain_i8 is not None:
-            real_g = orig_grain_i8[ty0:ty1, tx0:tx1].astype(np.float32) * (1.0 / 32.0)
-            l_inner = lab[iy0 : iy0 + h_t, ix0 : ix0 + w_t, 0]
-            g_mask = _smoothstep((l_inner - 6.0) / 12.0) * _smoothstep((92.0 - l_inner) / 12.0)
-            lab[iy0 : iy0 + h_t, ix0 : ix0 + w_t, 0] = np.clip(l_inner + real_g * grain_sigma * g_mask, 0.0, 99.5)
-
-        graded_rgb16 = np.uint16(np.round(np.clip(cv2.cvtColor(lab.astype(np.float32, copy=False), cv2.COLOR_LAB2RGB), 0.0, 1.0) * 65535.0))
-
-        result[ty0:ty1, tx0:tx1] = graded_rgb16[iy0 : iy0 + h_t, ix0 : ix0 + w_t]
-
-    workers = min(8, max(1, (os.cpu_count() or 2)))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(_process_tile, tiles))
-
-    if output_tiff is not None:
-        result.flush()
-
-    jpeg_rgb = np.asarray(result)
-    ex = Image.Exif()
-    if meta_exif["make"]:
-        ex[271] = meta_exif["make"]
-    if meta_exif["model"]:
-        ex[272] = meta_exif["model"]
-    ex[274] = 1
-    if meta_exif["capture_text"]:
-        ex[306] = meta_exif["capture_text"]
-        ex[36867] = meta_exif["capture_text"]
-    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-    tmp_jpg = output_jpg.with_suffix(".jpg.tmp")
-    Image.fromarray(np.right_shift(jpeg_rgb, 8).astype(np.uint8)).save(
-        tmp_jpg, format="JPEG", quality=96, subsampling=0, icc_profile=icc, exif=ex
-    )
-    tmp_jpg.replace(output_jpg)
-
-    return dict(
-        outputJpg=str(output_jpg),
-        outputTiff=str(output_tiff) if output_tiff else None,
-        pixels=[w, h],
-        exposure=round(float(exposure), 3),
-        effectiveIso=round(float(eff_iso), 1),
-        registration=registration,
-        personsCalibrated=len(person_cals),
-        denoiser=denoiser_meta,
-        noiseCheck=noise_stats,
-        sceneMode=precond_params.get("scene_mode", "normal"),
-        skinCalmWeight=round(float(global_calm_w), 3),
-        grainSigma=round(grain_sigma, 3),
-        elapsedSec=round(time.time() - t_start, 2),
-    )
 
 
 # ---------------------------------------------------------------------------------------------
-# Stage 1.5: post-denoise native sharpness verification (runs BEFORE the expensive AI reference)
+# Face-priority stage ("_a", Claude, 2026-12-15, merged into the main module). See photo/FACE_PRIORITY_A.md
+# ---------------------------------------------------------------------------------------------
+FACE_A_ENABLED = os.environ.get("NH_A_FACEPRIO", "1") != "0"
+FACE_A_L_CAP = 70.0          # max. median L* of a face (~70 %), above it the face counts as "too bright"
+FACE_A_P95_CAP = 84.0        # brightest 5 % of the face (forehead/nose) must stay below this
+FACE_A_LOCAL_MAX = 5.0       # max. L* a face may be darkened against its own person (fg/bg coherence)
+FACE_A_LOCAL_MAX_UP = 7.0    # max. L* a too dark face may be brightened locally
+FACE_A_FG_MAX = 4.0          # max. extra L* the whole person (foreground) may deviate from the background
+FACE_A_GLOBAL_EV = (-1.0, 0.45)  # limits for the global exposure correction
+FACE_A_GLOBAL_AB = 10.0      # max. a*/b* of the coarse whole-image colour pull toward the AI
+FACE_A_GLOBAL_AB_W = 0.6     # strength of that pull
+FACE_A_CORR_SAT_MAX = 0.16   # skin chroma may drop up to 16 % when the skin colour had to be corrected strongly
+FACE_A_BASIS_L_MAX = 68.0    # face level in the basis image handed to the AI
+FACE_B_ENABLED = os.environ.get("NH_B_FACE", "1") != "0"
+FACE_B_CHROMA_REL = 1.25      # final skin chroma at most +10 % above the RAW skin chroma ...
+FACE_B_CHROMA_ABS = 38.0      # absolute natural skin chroma ceiling (the renderer's preconditioned RAW is chroma-boosted x1.55)
+FACE_B_CHROMA_CUT_MAX = 0.30
+FACE_B_HUE_NAT = (42.0, 72.0)  # natural skin hue range (deg, Lab a/b); RAW inside -> AI may move the hue only a little
+FACE_B_HUE_MAX_DEV = 6.0
+FACE_B_FACE_CHROMA_CAP = os.environ.get("NH_B_FACE_CHROMA_CAP", "0") == "1"  # off: face-local chroma cap made faces pale vs. hands
+FACE_B_CHROMA_FLAT = 0.08     # face stays flatter than the AI -> a bit calmer colour on top
+FACE_B_DETAIL_MAX = 1.35      # face-local modelling contrast (own RAW detail, band 0.7..2.7 % face width), never AI texture
+FACE_A_BASIS_SPAN_MIN = 16.0 # min. face light modelling (p90-p10 L*) in the basis image
+
+
+def _face_stats_a(lab: np.ndarray, sel: np.ndarray) -> dict[str, float]:
+    l = lab[..., 0][sel]
+    return {
+        "L": round(float(np.median(l)), 1),
+        "span": round(float(np.percentile(l, 90) - np.percentile(l, 10)), 1),
+        "p95": round(float(np.percentile(l, 95)), 1),
+        "a": round(float(np.median(lab[..., 1][sel])), 1),
+        "b": round(float(np.median(lab[..., 2][sel])), 1),
+    }
+
+
+def _face_regions_a(ref_u8: np.ndarray, dst_lab: np.ndarray) -> list[dict[str, Any]]:
+    h, w = dst_lab.shape[:2]
+    if FACE_B_ENABLED:
+        boxes = _plausible_faces_b(ref_u8)
+    else:
+        boxes = [b for b in _detect_yunet_faces(ref_u8, min_area=250, score_threshold=0.50) if float(b[2]) >= 16.0]
+    boxes = sorted(boxes, key=lambda b: -float(b[2]) * float(b[3]))[:8]
+    out = []
+    for fx, fy, fw, fh in boxes:
+        ell = _face_inner_ellipse(h, w, fx, fy, fw, fh, x_pad=0.18, y_pad=0.20)
+        if ell is None or int(np.count_nonzero(ell)) < 40:
+            continue
+        out.append({"box": (float(fx), float(fy), float(fw), float(fh)), "ell": ell})
+    return out
+
+
+def _face_priority_a(
+    out_small_rgb16: np.ndarray,
+    dst_small_lab: np.ndarray,
+    ref_u8: np.ndarray,
+    fg_small: np.ndarray,
+    strength: float,
+    raw_small_lab: np.ndarray | None = None,
+) -> dict[str, Any] | None:
+    """Face first: measures every face in the finished grade against the target grade and builds smooth correction maps.
+
+    1. Low-frequency transfer of the AI face modelling (light/shadow = depth) and skin colour, the RAW high-frequency
+       detail stays untouched. Only used where the AI face structure really matches the RAW face (correlation gate),
+       otherwise only median brightness / contrast / colour are matched.
+    2. Brightness target = AI face level, but capped (FACE_A_L_CAP / FACE_A_P95_CAP): the target grade itself can be blown.
+    3. Priority rule: the face may only deviate FACE_A_LOCAL_MAX from its person and the person FACE_A_FG_MAX from the
+       background. If a bigger change is needed, the rest goes into the global exposure (whole image), so face, foreground
+       and background stay coherent and the face is never left too bright/flat.
+    """
+    h, w = dst_small_lab.shape[:2]
+    if strength <= 0.05:
+        return None
+    out_lab = cv2.cvtColor(out_small_rgb16.astype(np.float32) / 65535.0, cv2.COLOR_RGB2LAB)
+    regions = _face_regions_a(ref_u8, dst_small_lab)
+    if not regions:
+        return None
+    skin_d = np.maximum(_strict_skin_mask(dst_small_lab), _strict_skin_mask(out_lab))
+    fg = np.clip(fg_small.astype(np.float32), 0.0, 1.0)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    w_sum = np.zeros((h, w), np.float32)
+    wc_sum = np.zeros((h, w), np.float32)
+    csat_sum = np.zeros((h, w), np.float32)
+    dl_sum = np.zeros((h, w), np.float32)
+    da_sum = np.zeros((h, w), np.float32)
+    db_sum = np.zeros((h, w), np.float32)
+    faces_meta: list[dict[str, Any]] = []
+    detail_list: list[dict[str, Any]] = []
+    need_drop: list[tuple[float, float]] = []   # (required extra L change beyond local, face weight)
+    for reg in regions:
+        fx, fy, fw, fh = reg["box"]
+        ell = reg["ell"]
+        sel = ell & (out_lab[..., 0] > 4.0) & (out_lab[..., 0] < 99.5)
+        if int(np.count_nonzero(sel)) < 40:
+            continue
+        so = _face_stats_a(out_lab, sel)
+        sk = _face_stats_a(dst_small_lab, sel)
+
+        # --- low-frequency residual (AI modelling + colour), gated by structural agreement
+        sig = max(1.6, 0.085 * fw)
+        lp_o = cv2.GaussianBlur(out_lab, (0, 0), sig)
+        lp_k = cv2.GaussianBlur(dst_small_lab, (0, 0), sig)
+        vo = lp_o[..., 0][sel] - float(np.mean(lp_o[..., 0][sel]))
+        vk = lp_k[..., 0][sel] - float(np.mean(lp_k[..., 0][sel]))
+        corr = float(np.sum(vo * vk) / max(np.sqrt(np.sum(vo * vo) * np.sum(vk * vk)), 1e-6))
+        struct_w = float(_smoothstep((corr - 0.35) / 0.35))
+
+        # --- brightness target: follow the AI, but never into the highlights
+        l_t = min(sk["L"], FACE_A_L_CAP)
+        p95_after = so["p95"] + (l_t - so["L"])
+        if p95_after > FACE_A_P95_CAP:
+            l_t -= (p95_after - FACE_A_P95_CAP) * 0.8
+        d_total = l_t - so["L"]
+        d_local = float(np.clip(d_total, -FACE_A_LOCAL_MAX, FACE_A_LOCAL_MAX_UP))
+        if abs(d_total - d_local) > 0.5:
+            need_drop.append((d_total - d_local, fw * fh))
+
+        # --- depth: contrast of the face relative to its median (scalar, used when structure transfer is gated off)
+        span_gain = float(np.clip(sk["span"] / max(so["span"], 2.0), 1.0, 1.45)) if sk["span"] > so["span"] * 1.06 else 1.0
+
+        # --- colour: shift skin toward the AI skin colour (median a/b), limited
+        d_a = float(np.clip(sk["a"] - so["a"], -24.0, 24.0))
+        d_b = float(np.clip(sk["b"] - so["b"], -24.0, 24.0))
+
+        # residual maps (relative, the level part is handled by d_local)
+        res_l = (lp_k[..., 0] - float(np.median(lp_k[..., 0][sel]))) - (lp_o[..., 0] - float(np.median(lp_o[..., 0][sel])))
+        res_l = np.clip(res_l, -12.0, 12.0)
+        stretch_l = (span_gain - 1.0) * (out_lab[..., 0] - so["L"])
+        stretch_l = cv2.GaussianBlur(stretch_l, (0, 0), sig)
+        depth_map = struct_w * res_l + (1.0 - struct_w) * stretch_l
+        res_a = np.clip(lp_k[..., 1] - lp_o[..., 1], -24.0, 24.0)
+        res_b = np.clip(lp_k[..., 2] - lp_o[..., 2], -24.0, 24.0)
+        a_map = struct_w * res_a + (1.0 - struct_w) * d_a
+        b_map = struct_w * res_b + (1.0 - struct_w) * d_b
+
+        # weight: soft blob around the face (forehead to chin + some neck), limited to the person / skin
+        cx, cy = fx + 0.5 * fw, fy + 0.52 * fh
+        blob = np.exp(-0.5 * (((xx - cx) / (0.62 * fw)) ** 2 + ((yy - cy) / (0.72 * fh)) ** 2)).astype(np.float32)
+        person = np.maximum(fg, ell.astype(np.float32))
+        person = cv2.GaussianBlur(person, (0, 0), max(1.0, 0.04 * fw))
+        wl = np.clip(blob * 1.35, 0.0, 1.0) * person * strength
+        # colour follows the AI fully on the face (not scaled by strength): pink/magenta casts must go
+        wc = np.clip(blob * 1.6, 0.0, 1.0) * person * (0.85 + 0.15 * cv2.GaussianBlur(skin_d, (0, 0), 1.2))
+
+        # how far had the skin colour to travel (RAW -> AI target)? the further, the calmer the final skin chroma
+        if raw_small_lab is not None:
+            ra, rb = float(np.median(raw_small_lab[..., 1][sel])), float(np.median(raw_small_lab[..., 2][sel]))
+        else:
+            ra, rb = so["a"], so["b"]
+        corr_ab = float(np.hypot(sk["a"] - ra, sk["b"] - rb))
+        sat_cut = FACE_A_CORR_SAT_MAX * float(_smoothstep((corr_ab - 6.0) / 22.0))
+        chroma_cut = 0.0
+        flat_cut = 0.0
+        det = None
+        if FACE_B_ENABLED:
+            # 1) the AI may correct the skin hue, but must not push skin chroma far beyond what the RAW had
+            c_raw = float(np.hypot(ra, rb))
+            c_ai = float(np.hypot(sk["a"], sk["b"]))
+            c_cap = min(FACE_B_CHROMA_ABS, max(c_raw * FACE_B_CHROMA_REL, 24.0))
+            h_raw = float(np.degrees(np.arctan2(rb, ra)) % 360.0)
+            h_ai = float(np.degrees(np.arctan2(sk["b"], sk["a"])) % 360.0)
+            lo, hi_h = FACE_B_HUE_NAT
+            raw_natural = (lo <= h_raw <= hi_h) and c_raw >= 8.0
+            if raw_natural:   # no cast: the RAW skin colour is right, the AI must not paint red/orange that was never there
+                h_t = float(np.clip(h_ai, max(lo, h_raw - FACE_B_HUE_MAX_DEV), min(hi_h, h_raw + FACE_B_HUE_MAX_DEV)))
+            else:             # real cast (stage magenta, green): take the AI hue, but only inside natural skin
+                h_t = float(np.clip(h_ai, lo, hi_h))
+            c_t = c_ai if not FACE_B_FACE_CHROMA_CAP else min(c_ai, c_cap)
+            a_t, b_t = c_t * float(np.cos(np.radians(h_t))), c_t * float(np.sin(np.radians(h_t)))
+            # shift the whole face colour map by the difference AI -> target (keeps the AI's low-frequency colour modelling)
+            off_a, off_b = a_t - sk["a"], b_t - sk["b"]
+            a_map = a_map + off_a
+            b_map = b_map + off_b
+            chroma_cut = round(1.0 - c_t / max(c_ai, 1e-3), 3)
+            # 2) face-local modelling contrast from our own detail, gain = how much more the AI face models in that band
+            s1 = max(0.8, 0.007 * fw)
+            s2 = max(2.4, 0.027 * fw)
+            bo = cv2.GaussianBlur(out_lab[..., 0], (0, 0), s1) - cv2.GaussianBlur(out_lab[..., 0], (0, 0), s2)
+            bk = cv2.GaussianBlur(dst_small_lab[..., 0], (0, 0), s1) - cv2.GaussianBlur(dst_small_lab[..., 0], (0, 0), s2)
+            ratio = float(bk[sel].std() / max(bo[sel].std(), 0.3))
+            gain = 1.0 + (float(np.clip(ratio, 1.0, FACE_B_DETAIL_MAX)) - 1.0) * (0.4 + 0.6 * struct_w)
+            if gain > 1.02:
+                det = {"cx": cx, "cy": cy, "rx": 0.62 * fw, "ry": 0.72 * fh, "s1": s1, "s2": s2, "gain": gain}
+            # 3) whatever flatness is left (span) -> slightly calmer colour, a flat face must not carry loud colour
+            flat = sk["span"] / max(so["span"] * (1.0 + 0.5 * (gain - 1.0)), 2.0)
+            flat_cut = FACE_B_CHROMA_FLAT * float(_smoothstep((flat - 1.05) / 0.30)) if FACE_B_FACE_CHROMA_CAP else 0.0
+            sat_cut = float(min(sat_cut * (0.5 if c_t < c_ai else 1.0) + flat_cut, FACE_B_CHROMA_CUT_MAX))
+        if det is not None:
+            detail_list.append(det)
+        w_sum += wl
+        wc_sum += wc
+        csat_sum += wc * sat_cut
+        dl_sum += wl * (d_local + depth_map)
+        da_sum += wc * a_map
+        db_sum += wc * b_map
+        faces_meta.append({
+            "w": round(fw, 1), "out": so, "ai": sk, "corr": round(corr, 2), "structW": round(struct_w, 2),
+            "target": round(l_t, 1), "dTotal": round(d_total, 1), "dLocal": round(d_local, 1), "spanGain": round(span_gain, 2),
+            "corrAB": round(corr_ab, 1), "satCut": round(sat_cut, 3),
+            "chromaCut": round(chroma_cut, 3), "flatCut": round(flat_cut, 3),
+            "hueRaw": round(h_raw, 1) if FACE_B_ENABLED else None, "hueAI": round(h_ai, 1) if FACE_B_ENABLED else None,
+            "hueT": round(h_t, 1) if FACE_B_ENABLED else None, "cRaw": round(c_raw, 1) if FACE_B_ENABLED else None,
+            "cAI": round(c_ai, 1) if FACE_B_ENABLED else None, "cT": round(c_t, 1) if FACE_B_ENABLED else None,
+            "detailGain": round(det["gain"], 3) if det else 1.0,
+        })
+    if not faces_meta:
+        return None
+
+    # --- priority rule: what the face could not get locally goes to the person (foreground), the rest to the global exposure
+    fg_shift = 0.0
+    ev = 0.0
+    if need_drop:
+        wts = np.array([d[1] for d in need_drop], np.float32)
+        rest = float(np.sum(np.array([d[0] for d in need_drop], np.float32) * wts) / max(float(np.sum(wts)), 1e-6))
+        # a single too-bright face among several fine faces should not darken the whole image
+        share = float(np.sum(wts)) / max(sum(f["w"] ** 2 for f in faces_meta), 1e-6)
+        rest *= float(np.clip(share, 0.35, 1.0))
+        fg_shift = float(np.clip(rest, -FACE_A_FG_MAX, FACE_A_FG_MAX))
+        rest -= fg_shift
+        if abs(rest) > 0.3:
+            # dL* -> EV around a typical face level (L*=60..75: ~ 1 EV per 16..18 L*)
+            l_ref_level = float(np.median([f["out"]["L"] for f in faces_meta]))
+            ev = float(np.clip(rest / max(0.20 * l_ref_level, 8.0), *FACE_A_GLOBAL_EV))
+
+    den = np.maximum(w_sum, 1.0)
+    den_c = np.maximum(wc_sum, 1.0)
+    # coarse whole-image colour pull toward the AI (removes leftover colour casts like stage magenta everywhere,
+    # so face and surroundings stay coherent); low frequency only, limited, faces use their own stronger map
+    sig_g = max(6.0, 0.03 * max(h, w))
+    g_a = np.clip(cv2.GaussianBlur(dst_small_lab[..., 1] - out_lab[..., 1], (0, 0), sig_g), -FACE_A_GLOBAL_AB, FACE_A_GLOBAL_AB)
+    g_b = np.clip(cv2.GaussianBlur(dst_small_lab[..., 2] - out_lab[..., 2], (0, 0), sig_g), -FACE_A_GLOBAL_AB, FACE_A_GLOBAL_AB)
+    wf = np.clip(wc_sum, 0.0, 1.0)
+    da_map = da_sum / den_c * wf + (1.0 - wf) * FACE_A_GLOBAL_AB_W * g_a
+    db_map = db_sum / den_c * wf + (1.0 - wf) * FACE_A_GLOBAL_AB_W * g_b
+    sat_map = 1.0 - csat_sum / den_c * wf
+    return {
+        "sat": sat_map.astype(np.float32),
+        "detail": detail_list,
+        "hl": (_skin_highlight_gain_b(out_lab, regions, FACE_B_HL_KNEE, FACE_B_HL_ROOM, fg)[0] if FACE_B_ENABLED else None),
+        "dl": (dl_sum / den).astype(np.float32),
+        "da": da_map.astype(np.float32),
+        "db": db_map.astype(np.float32),
+        "fg_shift": fg_shift,
+        "fg": cv2.GaussianBlur(fg, (0, 0), 2.0).astype(np.float32),
+        "ev": ev,
+        "faces": faces_meta,
+    }
+
+
+def _y_from_l(l_star: float) -> float:
+    f = (l_star + 16.0) / 116.0
+    return float(f ** 3 if l_star > 8.0 else l_star / 903.3)
+
+
+def _l_from_y_arr(y: np.ndarray) -> np.ndarray:
+    y = np.maximum(y, 0.0)
+    return np.where(y > 0.008856, 116.0 * np.cbrt(y) - 16.0, 903.3 * y).astype(np.float32)
+
+
+def _y_from_l_arr(l_star: np.ndarray) -> np.ndarray:
+    f = (np.asarray(l_star, np.float32) + 16.0) / 116.0
+    return np.where(l_star > 8.0, f ** 3, l_star / 903.3).astype(np.float32)
+
+
+FACE_B_HL_KNEE = 70.0      # skin highlights (forehead, scalp, nose, hands): large-scale level above this gets a soft shoulder
+FACE_B_HL_ROOM = 12.0      # ... asymptotically at most knee+room (final image)
+FACE_B_HL_KNEE_BASIS = 66.0
+FACE_B_GRAIN_KEEP = float(os.environ.get("NH_B_GRAIN_KEEP", "0.20"))  # share of the removed fine RAW residual (noise + lost micro detail) put back at the very end
+FACE_B_TOE_LIFT = 3.5          # final: soft shadow toe, max +L* around L*~6 (true black stays black, deep shadows open)
+FACE_B_WB_HUE = (46.0, 66.0)   # basis: skin hue the faces should roughly have before the AI sees them
+FACE_B_WB_CHROMA = (10.0, 42.0)
+FACE_B_WB_STRENGTH = 0.85
+FACE_B_BASIS_FACE_T = (50.0, 64.0)   # basis: main faces (area weighted) are brought into this L* band by a global exposure
+FACE_B_BASIS_EV = (-1.0, 1.5)
+FACE_B_BASIS_FACE_MAX = 68.0         # single faces above this get a soft local pull-down (no global darkening by one outlier)
+FACE_B_BASIS_FACE_MIN = 40.0         # single faces below this get a soft local lift (max +8 L*)
+FACE_B_BASIS_TOE = 6.0               # max shadow toe in the basis (L*), black stays black
+FACE_B_HL_ROOM_BASIS = 10.0
+
+
+def _skin_highlight_gain_b(lab: np.ndarray, regions: list[dict[str, Any]], knee: float, room: float,
+                           fg: np.ndarray | None = None) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """Local exposure for blown skin: forehead/scalp (extended face blob, incl. near-white pixels that lost their skin hue)
+    and other bright skin (hands). Returns a smooth luminance gain map (Y multiplier <= 1): only the large-scale level of the
+    bright area is lowered, the own fine detail (pores, wrinkles) keeps its relative contrast -> no flattening, and the
+    gain is gated to skin so walls/shirts next to the skin keep their brightness."""
+    h, w = lab.shape[:2]
+    l_ch = lab[..., 0]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    region = np.zeros((h, w), np.float32)
+    sig_f = []
+    for reg in regions:
+        fx, fy, fw, fh = reg["box"]
+        cx, cy = fx + 0.5 * fw, fy + 0.40 * fh
+        blob = np.exp(-0.5 * (((xx - cx) / (0.70 * fw)) ** 2 + ((yy - cy) / (0.95 * fh)) ** 2)).astype(np.float32)
+        region = np.maximum(region, np.clip(blob * 1.5, 0.0, 1.0))
+        sig_f.append(fw)
+    skin = _strict_skin_mask(lab)
+    # bright pixels without skin hue inside skin: blurred skin presence (hands, cheeks) + face blob (scalp / forehead)
+    sig_s = max(1.5, 0.006 * max(h, w))
+    skin_near = np.clip(cv2.GaussianBlur(skin, (0, 0), sig_s) * 2.2, 0.0, 1.0)
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    warmish = _smoothstep((lab[..., 1] + 1.0) / 4.0) * _smoothstep((lab[..., 2] + 1.0) / 4.0)   # not blue/green whites
+    gate = np.maximum(region * np.maximum(skin_near, 0.6 * warmish), skin_near * _smoothstep((chroma - 3.0) / 6.0))
+    if fg is not None:
+        gate *= np.clip(cv2.GaussianBlur(fg.astype(np.float32), (0, 0), 1.5) * 1.3, 0.0, 1.0)
+    hi = _smoothstep((l_ch - (knee - 6.0)) / 10.0)
+    gate = gate * hi
+    if float(gate.max()) < 0.05:
+        return None, {"hl": 0}
+    sig = max(1.5, 0.035 * (float(np.median(sig_f)) if sig_f else 0.02 * max(h, w)))
+    # large-scale level: blur weighted to the gated area so dark hair/background does not pull it down
+    wv = gate + 1e-4
+    l_s = cv2.GaussianBlur(l_ch * wv, (0, 0), sig) / cv2.GaussianBlur(wv, (0, 0), sig)
+    l_t = np.where(l_s > knee, knee + room * np.tanh(np.maximum(l_s - knee, 0.0) / room), l_s)
+    g = _y_from_l_arr(l_t) / np.maximum(_y_from_l_arr(l_s), 1e-5)
+    gw = cv2.GaussianBlur(gate, (0, 0), max(1.0, 0.4 * sig))
+    g = 1.0 + (np.clip(g, 0.50, 1.0) - 1.0) * np.clip(gw * 1.4, 0.0, 1.0)
+    return g.astype(np.float32), {"hl": 1, "minGain": round(float(g.min()), 3), "area": round(float((g < 0.97).mean()), 4)}
+
+
+def _basis_exposure_b(out: np.ndarray, main: list[dict[str, Any]], areas: list[float]) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Global exposure so the main faces (area weighted median) sit in FACE_B_BASIS_FACE_T. Brightening uses a soft
+    highlight shoulder (ratio preserving, colours kept), so bright lamps / windows do not clip harder."""
+    lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+    vals, wts = [], []
+    for r, a in zip(main, areas):
+        lv = lab[..., 0][r["ell"]]
+        vals.append(float(np.median(lv))); wts.append(float(a))
+    order = np.argsort(vals); cw = np.cumsum(np.asarray(wts)[order]); lf = float(np.asarray(vals)[order][int(np.searchsorted(cw, 0.5 * cw[-1]))])
+    lo, hi = FACE_B_BASIS_FACE_T
+    target = lf if lo <= lf <= hi else (lo if lf < lo else hi)
+    if abs(target - lf) < 0.5:
+        return out, lab, {"faceL": round(lf, 1), "ev": 0.0}
+    ev = float(np.clip(np.log2(_y_from_l(target) / max(_y_from_l(lf), 1e-4)), *FACE_B_BASIS_EV))
+    lin = _srgb_to_linear(np.clip(out, 0.0, 1.0))
+    y = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    y2 = y * (2.0 ** ev)
+    if ev > 0.0:
+        k = 0.70                                                   # soft shoulder above Y=0.70 (~L*87)
+        over = np.maximum(y2 - k, 0.0)
+        y2 = np.where(y2 > k, k + (1.0 - k) * np.tanh(over / (1.0 - k)), y2)
+    ratio = (y2 / np.maximum(y, 1e-6))[..., None]
+    o = _linear_to_srgb(np.clip(lin * ratio, 0.0, 1.0)).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"faceL": round(lf, 1), "target": round(target, 1), "ev": round(ev, 3)}
+
+
+def _basis_local_faces_b(out: np.ndarray, lab: np.ndarray, main: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Single faces that are still far too bright / too dark after the global exposure get a soft, large local gain
+    (person-sized gaussian, linear multiply -> no halo edges, colours kept)."""
+    h, w = lab.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    logg = np.zeros((h, w), np.float32)
+    info = []
+    for r in main:
+        fx, fy, fw, fh = r["box"]
+        med = float(np.median(lab[..., 0][r["ell"]]))
+        if med > FACE_B_BASIS_FACE_MAX:
+            tgt = FACE_B_BASIS_FACE_MAX
+        elif 12.0 < med < FACE_B_BASIS_FACE_MIN:
+            tgt = min(FACE_B_BASIS_FACE_MIN, med + 8.0)
+        else:
+            continue
+        lg = float(np.clip(np.log2(_y_from_l(tgt) / max(_y_from_l(med), 1e-4)), -0.8, 0.8))
+        cx, cy = fx + 0.5 * fw, fy + 0.55 * fh
+        blob = np.exp(-0.5 * (((xx - cx) / (0.95 * fw)) ** 2 + ((yy - cy) / (1.05 * fh)) ** 2)).astype(np.float32)
+        logg = np.where(np.abs(lg * blob) > np.abs(logg), lg * blob, logg)
+        info.append([round(med, 1), round(lg, 2)])
+    if not info:
+        return out, lab, {"n": 0}
+    o = _linear_to_srgb(np.clip(_srgb_to_linear(np.clip(out, 0.0, 1.0)) * (2.0 ** logg)[..., None], 0.0, 1.0)).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"n": len(info), "faces": info}
+
+
+def _skin_specular_soft_b(out: np.ndarray, lab: np.ndarray, regions: list[dict[str, Any]], knee: float, room: float,
+                          fg: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Small blown spots on head/face (sweat sheen, bald-head reflex) get a soft pixel-level shoulder, so they do not pop
+    as white dots once the large-scale level was lowered. Only around faces, only above knee."""
+    if not regions:
+        return out, lab, {"n": 0}
+    h, w = lab.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    region = np.zeros((h, w), np.float32)
+    for reg in regions:
+        fx, fy, fw, fh = reg["box"]
+        blob = np.exp(-0.5 * (((xx - (fx + 0.5 * fw)) / (0.75 * fw)) ** 2 + ((yy - (fy + 0.35 * fh)) / (1.0 * fh)) ** 2)).astype(np.float32)
+        region = np.maximum(region, np.clip(blob * 1.6, 0.0, 1.0))
+    if fg is not None:
+        region = region * np.clip(fg, 0.0, 1.0)          # never outside the person (walls behind the head stay as they are)
+    l = lab[..., 0]
+    l_t = np.where(l > knee, knee + room * np.tanh((l - knee) / room), l)
+    l2 = l + (l_t - l) * region
+    n = int(np.count_nonzero((l - l2) > 1.0))
+    if n == 0:
+        return out, lab, {"n": 0}
+    lab2 = lab.copy(); lab2[..., 0] = l2
+    # blown spots have lost their skin colour: give them the colour of the skin around them (weighted blur of non-blown px)
+    sig = max(2.0, 0.06 * float(np.median([r["box"][2] for r in regions])))
+    ok = ((l > 30.0) & (l < knee - 4.0)).astype(np.float32) * region + 1e-4
+    blown_w = (_smoothstep((l - (knee - 3.0)) / 6.0) * region)[..., None]
+    for c in (1, 2):
+        ab_s = cv2.GaussianBlur(lab[..., c] * ok, (0, 0), sig) / cv2.GaussianBlur(ok, (0, 0), sig)
+        lab2[..., c] = lab[..., c] + (0.85 * ab_s - lab[..., c]) * blown_w[..., 0]
+    o = np.clip(cv2.cvtColor(lab2, cv2.COLOR_LAB2RGB), 0.0, 1.0).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"n": n}
+
+
+def _basis_person_mattes_b(out: np.ndarray) -> list[np.ndarray]:
+    """Vision person instance mattes for the basis image (same preparation as the render's mask stage)."""
+    h, w = out.shape[:2]
+    sc = min(1.0, 1024.0 / max(h, w))
+    small = cv2.resize(out, (max(1, round(w * sc)), max(1, round(h * sc))), interpolation=cv2.INTER_AREA) if sc < 1.0 else out
+    vlab = cv2.cvtColor(np.clip(small, 0.0, 1.0).astype(np.float32), cv2.COLOR_RGB2LAB)
+    vlab[..., 0] = np.power(np.clip(vlab[..., 0] / 100.0, 0.0, 1.0), 0.78) * 100.0
+    vis_u8 = np.uint8(np.clip(cv2.cvtColor(vlab, cv2.COLOR_LAB2RGB) * 255.0, 0, 255))
+    bundle = rm.build_highres_masks(vis_u8, cache_dir=None, vision_bin=None)
+    mats = []
+    for pe in bundle.get("persons") or []:
+        m = np.asarray(pe.get("matte"), np.float32)
+        if m.ndim == 2 and float(m.max()) > 0.2:
+            mats.append(np.clip(_color_tighten_matte(vis_u8, cv2.resize(m, (vis_u8.shape[1], vis_u8.shape[0]), interpolation=cv2.INTER_LINEAR)), 0.0, 1.0))
+    return [cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR) for m in mats]
+
+
+def _basis_person_faces_b(out: np.ndarray, lab: np.ndarray, main: list[dict[str, Any]], mats: list[np.ndarray] | None = None) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """A face that is still far too bright / too dark after the global exposure gets an exposure change on ITS PERSON:
+    full at the face, a smooth gradient over the body (never below 45 % of it), multiplied by the person's Vision matte,
+    so the change ends exactly at the body edge. No matte for the face -> nothing local happens."""
+    todo = []
+    for r in main:
+        med = float(np.median(lab[..., 0][r["ell"]]))
+        if 12.0 < med < FACE_B_BASIS_FACE_MIN:
+            tgt = min(FACE_B_BASIS_FACE_MIN, med + 8.0)
+        else:
+            continue
+        todo.append((r, med, float(np.clip(np.log2(_y_from_l(tgt) / max(_y_from_l(med), 1e-4)), -0.7, 0.7))))
+    if not todo:
+        return out, lab, {"n": 0}
+    if mats is None:
+        mats = _basis_person_mattes_b(out)
+    if not mats:
+        return out, lab, {"n": 0, "reason": "no person matte"}
+    h, w = lab.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    logg = np.zeros((h, w), np.float32)
+    info = []
+    for r, med, lg in todo:
+        fx, fy, fw, fh = r["box"]
+        cx, cy = int(np.clip(fx + 0.5 * fw, 0, w - 1)), int(np.clip(fy + 0.5 * fh, 0, h - 1))
+        best = max(range(len(mats)), key=lambda i: float(mats[i][cy, cx]))
+        if float(mats[best][cy, cx]) < 0.5:
+            info.append([round(med, 1), "keine Maske"])
+            continue
+        # smooth gradient: 1 at the face, easing to 0.45 over ~3 face heights down the body
+        d = np.sqrt(((xx - (fx + 0.5 * fw)) / (1.2 * fw)) ** 2 + ((yy - (fy + 0.5 * fh)) / (3.0 * fh)) ** 2)
+        grad = (0.45 + 0.55 * np.exp(-0.5 * d * d)).astype(np.float32)
+        lmap = lg * grad * mats[best]
+        logg = np.where(np.abs(lmap) > np.abs(logg), lmap, logg)
+        info.append([round(med, 1), round(lg, 2)])
+    if float(np.abs(logg).max()) < 0.01:
+        return out, lab, {"n": 0, "faces": info}
+    o = _linear_to_srgb(np.clip(_srgb_to_linear(np.clip(out, 0.0, 1.0)) * (2.0 ** logg)[..., None], 0.0, 1.0)).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"n": len(info), "faces": info}
+
+
+def _pchip_lut(xs: list[float], ys: list[float], n: int = 1001) -> tuple[np.ndarray, np.ndarray]:
+    """Monotone cubic (Fritsch-Carlson) curve through the points, sampled as a LUT."""
+    x = np.asarray(xs, np.float64); y = np.asarray(ys, np.float64)
+    hgt = np.diff(x); d = np.diff(y) / hgt
+    m = np.zeros_like(x)
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, len(x) - 1):
+        m[i] = 0.0 if d[i - 1] * d[i] <= 0 else 3.0 * (hgt[i - 1] + hgt[i]) / ((2 * hgt[i] + hgt[i - 1]) / d[i - 1] + (hgt[i] + 2 * hgt[i - 1]) / d[i])
+    xq = np.linspace(x[0], x[-1], n)
+    k = np.clip(np.searchsorted(x, xq) - 1, 0, len(x) - 2)
+    tt = (xq - x[k]) / hgt[k]
+    h00 = 2 * tt ** 3 - 3 * tt ** 2 + 1; h10 = tt ** 3 - 2 * tt ** 2 + tt; h01 = -2 * tt ** 3 + 3 * tt ** 2; h11 = tt ** 3 - tt ** 2
+    yq = h00 * y[k] + h10 * hgt[k] * m[k] + h01 * y[k + 1] + h11 * hgt[k] * m[k + 1]
+    return xq.astype(np.float32), yq.astype(np.float32)
+
+
+FACE_B_FG_FACE_P95 = 76.0    # foreground curve: the brightest 5 % of the main faces land here (forehead, scalp)
+FACE_B_BG_P99 = 94.0         # background curve: only if the background itself burns out, its p99 lands here
+
+
+def _fgbg_highlight_curves_b(out: np.ndarray, lab: np.ndarray, main: list[dict[str, Any]],
+                             fg: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Highlight recovery decided per layer, not per drawn region: one tone curve for the whole foreground (all persons)
+    driven by the face highlights, one for the background driven by its own clipping. The curves only act above their
+    knee, so a white shirt with the same over-exposure is lowered too, while darker trousers/legs stay untouched (no
+    upper/lower body break). Mixed with the Vision person matte -> clean body edges."""
+    l = lab[..., 0]
+    info: dict[str, Any] = {}
+    l_fg = l
+    p95s = [float(np.percentile(l[r["ell"]], 95)) for r in main if int(np.count_nonzero(r["ell"])) >= 40]
+    if p95s:
+        p95 = max(p95s)                                          # the brightest single face decides
+        info["faceP95"] = round(p95, 1)
+        if p95 > FACE_B_FG_FACE_P95 + 1.0:
+            t = FACE_B_FG_FACE_P95
+            knee = float(min(62.0, t - 14.0))
+            xq, yq = _pchip_lut([0.0, knee, p95, 100.0], [0.0, knee, t, 99.0])
+            l_fg = np.interp(l, xq, yq).astype(np.float32)
+            info["fg"] = {"knee": round(knee, 1), "from": round(p95, 1), "to": t}
+    l_bg = l
+    bgm = (fg < 0.3) if fg is not None else np.ones(l.shape, bool)
+    if int(np.count_nonzero(bgm)) > 500:
+        p99 = float(np.percentile(l[bgm], 99.0))
+        info["bgP99"] = round(p99, 1)
+        if p99 > FACE_B_BG_P99 + 1.0:
+            knee_b = 75.0
+            xq, yq = _pchip_lut([0.0, knee_b, p99, 100.0], [0.0, knee_b, FACE_B_BG_P99, 99.0])
+            l_bg = np.interp(l, xq, yq).astype(np.float32)
+            info["bg"] = {"knee": knee_b, "from": round(p99, 1), "to": FACE_B_BG_P99}
+    if "fg" not in info and "bg" not in info:
+        return out, lab, info
+    if fg is None:                       # no matte: the face-driven curve may only be used for the whole image
+        l2 = l_fg if "fg" in info else l_bg
+    else:
+        f = np.clip(fg, 0.0, 1.0).astype(np.float32)
+        l2 = f * l_fg + (1.0 - f) * l_bg
+    lab2 = lab.copy(); lab2[..., 0] = l2
+    o = np.clip(cv2.cvtColor(lab2, cv2.COLOR_LAB2RGB), 0.0, 1.0).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), info
+
+
+FACE_B_FG_FACE_T = (50.0, 64.0)   # foreground optimum: main faces (area weighted) in this band
+FACE_B_FG_L_T = (40.0, 58.0)      # foreground optimum without faces: median of the persons
+FACE_B_BG_L_T = (28.0, 62.0)      # background optimum: its median (a bit darker = room for mood)
+FACE_B_LAYER_RES = 0.5            # share of each layer's own remaining deviation applied on that layer only
+FACE_B_LAYER_RES_MAX = 0.5        # EV
+
+
+def _ev_to_band(l_now: float, band: tuple[float, float]) -> float:
+    lo, hi = band
+    if lo <= l_now <= hi:
+        return 0.0
+    tgt = lo if l_now < lo else hi
+    return float(np.log2(_y_from_l(tgt) / max(_y_from_l(l_now), 1e-4)))
+
+
+def _gain_with_shoulder(out: np.ndarray, logg: np.ndarray | float) -> np.ndarray:
+    """Linear exposure gain (map or scalar), ratio preserving; brightening gets a soft shoulder above Y=0.70."""
+    lin = _srgb_to_linear(np.clip(out, 0.0, 1.0))
+    y = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    y2 = y * np.power(2.0, logg).astype(np.float32)
+    k = 0.70
+    y2 = np.where((y2 > k) & (y2 > y), k + (1.0 - k) * np.tanh(np.maximum(y2 - k, 0.0) / (1.0 - k)), y2)
+    return _linear_to_srgb(np.clip(lin * (y2 / np.maximum(y, 1e-6))[..., None], 0.0, 1.0)).astype(np.float32)
+
+
+def _basis_b(out: np.ndarray, lab: np.ndarray, main: list[dict[str, Any]], areas: list[float],
+             regs: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """AI input, version b: (1) one exposure for the whole image = 80 % foreground optimum + 20 % background optimum,
+    (2) skin based global white balance, (3) each layer (Vision person matte / rest) gets half of its own remaining
+    deviation, (4) per-layer highlight curves, (5) shadow toe. Masks only from Vision, never drawn regions."""
+    meta: dict[str, Any] = {}
+    try:
+        mats = _basis_person_mattes_b(out)
+    except Exception as exc:
+        mats = []
+        meta["matteErr"] = repr(exc)
+    fg = np.max(np.stack(mats), axis=0).astype(np.float32) if mats else None
+    meta["persons"] = len(mats)
+    l = lab[..., 0]
+    # --- optimum per layer
+    if main:
+        vals = [float(np.median(l[r["ell"]])) for r in main]
+        order = np.argsort(vals); cw = np.cumsum(np.asarray(areas, np.float64)[order])
+        lf = float(np.asarray(vals)[order][int(np.searchsorted(cw, 0.5 * cw[-1]))])
+        ev_fg = _ev_to_band(lf, FACE_B_FG_FACE_T)
+    elif fg is not None and float((fg > 0.65).mean()) > 0.02:
+        lf = float(np.median(l[fg > 0.65]))
+        ev_fg = _ev_to_band(lf, FACE_B_FG_L_T)
+    else:
+        lf, ev_fg = None, None
+    bgm = (fg < 0.2) if fg is not None else np.ones(l.shape, bool)
+    lb = float(np.median(l[bgm])) if int(np.count_nonzero(bgm)) > 500 else float(np.median(l))
+    ev_bg = _ev_to_band(lb, FACE_B_BG_L_T)
+    ev_g = ev_bg if ev_fg is None else 0.8 * ev_fg + 0.2 * ev_bg
+    ev_g = float(np.clip(ev_g, *FACE_B_BASIS_EV))
+    meta["exposure8020"] = {"fgL": None if lf is None else round(lf, 1), "bgL": round(lb, 1),
+                            "evFg": None if ev_fg is None else round(ev_fg, 2), "evBg": round(ev_bg, 2), "evAll": round(ev_g, 2)}
+    if abs(ev_g) > 0.03:
+        out = _gain_with_shoulder(out, ev_g)
+        lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+    # --- global white balance from the skin (unchanged method)
+    if main:
+        try:
+            out, lab, meta["wbB"] = _skin_white_balance_b(out, lab, main)
+        except Exception as exc:
+            meta["wbB"] = {"error": repr(exc)}
+    # --- each layer: half of its own remaining deviation, mixed by the Vision matte (clean body edges)
+    if fg is not None and ev_fg is not None:
+        r_fg = float(np.clip(FACE_B_LAYER_RES * (ev_fg - ev_g), -FACE_B_LAYER_RES_MAX, FACE_B_LAYER_RES_MAX))
+        r_bg = float(np.clip(FACE_B_LAYER_RES * (ev_bg - ev_g), -FACE_B_LAYER_RES_MAX, FACE_B_LAYER_RES_MAX))
+        if abs(r_fg) > 0.03 or abs(r_bg) > 0.03:
+            out = _gain_with_shoulder(out, (fg * r_fg + (1.0 - fg) * r_bg).astype(np.float32))
+            lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+        meta["layerEv"] = {"fg": round(r_fg, 2), "bg": round(r_bg, 2)}
+    # --- per-layer highlight curves (face / white shirt in the foreground, burning lamps in the background)
+    out, lab, meta["hlFgBgB"] = _fgbg_highlight_curves_b(out, lab, main, fg)
+    if fg is not None and regs:
+        out, lab, meta["specB"] = _skin_specular_soft_b(out, lab, regs, 80.0, 7.0, fg)
+    out, lab, meta["toeB"] = _basis_toe_b(out, lab)
+    return out, lab, meta
+
+
+WB_B_ENSEMBLE = os.environ.get("NH_B_WB_ENSEMBLE", "0") == "1"  # off by default: the existing WB is the reference
+WB_B_STRENGTH = 0.8     # share of the chosen illuminant correction (keeps part of the light mood)
+WB_B_MARGIN = 0.30      # a candidate must beat the existing WB by this score margin
+WB_B_TINT_MAX = 0.12    # max green/magenta correction (log units, ~12 %)
+
+
+def _wb_valid(x: np.ndarray) -> np.ndarray:
+    y = x @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    mx = x.max(2)
+    return (y > np.percentile(y, 5)) & (mx < 0.9 * np.percentile(mx, 99.9)) & (mx < 0.95)
+
+
+def _ill_grayworld(x: np.ndarray) -> np.ndarray:
+    return x[_wb_valid(x)].mean(0)
+
+
+def _ill_shades_of_gray(x: np.ndarray, p: float = 6.0) -> np.ndarray:
+    return np.power(np.mean(np.power(x[_wb_valid(x)], p), 0), 1.0 / p)
+
+
+def _ill_gray_edge(x: np.ndarray, p: float = 6.0, s: float = 2.0) -> np.ndarray:
+    m = _wb_valid(x); res = []
+    for c in range(3):
+        b = cv2.GaussianBlur(x[..., c], (0, 0), s)
+        res.append(np.power(np.mean(np.power(np.hypot(cv2.Sobel(b, cv2.CV_32F, 1, 0), cv2.Sobel(b, cv2.CV_32F, 0, 1))[m], p)), 1.0 / p))
+    return np.asarray(res)
+
+
+def _wb_score_b(u8: np.ndarray, boxes: list[Any]) -> dict[str, float]:
+    lab = cv2.cvtColor(u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    h, w = lab.shape[:2]
+    skin_dev, hues = 0.0, []
+    for fx, fy, fw, fh in boxes:
+        x0, x1 = int(max(0, fx + 0.25 * fw)), int(min(w, fx + 0.75 * fw)); y0, y1 = int(max(0, fy + 0.35 * fh)), int(min(h, fy + 0.80 * fh))
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            continue
+        a = float(np.median(lab[y0:y1, x0:x1, 1])); b = float(np.median(lab[y0:y1, x0:x1, 2]))
+        hue = float(np.degrees(np.arctan2(b, a)) % 360.0); hue = hue - 360.0 if hue > 270.0 else hue
+        hues.append(round(hue))
+        skin_dev += max(0.0, 42.0 - hue) + max(0.0, hue - 66.0) + 0.5 * max(0.0, float(np.hypot(a, b)) - 40.0)
+    skin_dev = skin_dev / max(len(hues), 1)
+    L = lab[..., 0]; C = np.hypot(lab[..., 1], lab[..., 2])
+    nm = (L > 60) & (L < 95) & (C < 14)
+    cast = float(np.hypot(np.mean(lab[..., 1][nm]), np.mean(lab[..., 2][nm]))) if int(nm.sum()) > 100 else 0.0
+    cm = (C > 6) & (L > 8) & (L < 92)
+    if int(cm.sum()) > 100:
+        ang = np.arctan2(lab[..., 2][cm], lab[..., 1][cm]); wt = C[cm]
+        one_dir = float(np.hypot((wt * np.cos(ang)).sum(), (wt * np.sin(ang)).sum()) / max(float(wt.sum()), 1.0))
+    else:
+        one_dir = 0.0
+    clip = float((u8.max(2) >= 254).mean() * 100.0)
+    return {"skinDev": skin_dev, "cast": cast, "oneDir": one_dir, "clip": clip, "hues": hues}
+
+
+def _wb_ensemble_b(lin: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+    """Global illuminant estimation for the AI input: Gray-World, Shades-of-Gray and Gray-Edge (own implementations of
+    the published methods) compete with the existing white balance on a small preview. Score = skin hue in the natural
+    range + low residual cast on bright near-neutral surfaces + colours not all in one direction (LUT separation)
+    + no extra clipping. The winner is applied at WB_B_STRENGTH; burnt raw highlights are kept neutral."""
+    h, w = lin.shape[:2]
+    sc = min(1.0, 640.0 / max(h, w))
+    sm = cv2.resize(lin, (max(1, round(w * sc)), max(1, round(h * sc))), interpolation=cv2.INTER_AREA) if sc < 1.0 else lin
+    lum = np.array([0.2126, 0.7152, 0.0722], np.float64)
+
+    def render(x):
+        s, _ = precondition_linear_rgb(np.clip(x, 0.0, 1.0))
+        return np.uint8(np.round(np.clip(s, 0.0, 1.0) * 255.0))
+
+    base_u8 = render(sm)
+    boxes = _plausible_faces_b(base_u8)
+    scores = {}
+    gains_of = {"bisher": np.ones(3)}
+    for nm, fn in (("GrayWorld", _ill_grayworld), ("ShadesOfGray", _ill_shades_of_gray), ("GrayEdge", _ill_gray_edge)):
+        ill = np.asarray(fn(sm), np.float64)
+        g = np.clip(ill[1] / np.maximum(ill, 1e-6), 0.5, 2.0)
+        # free along warm/cold (light temperature), limited along green/magenta: coloured stage light (purple) must not
+        # be "neutralised" into a green cast
+        lr, lb = float(np.log(g[0] / g[1])), float(np.log(g[2] / g[1]))
+        temp, tint = 0.5 * (lr - lb), -0.5 * (lr + lb)
+        tint = float(np.clip(tint, -WB_B_TINT_MAX, WB_B_TINT_MAX))
+        g = np.array([np.exp(temp - tint), 1.0, np.exp(-temp - tint)])
+        g = g ** WB_B_STRENGTH; g = g / float(g @ lum)
+        gains_of[nm] = g
+    for nm, g in gains_of.items():
+        scores[nm] = _wb_score_b(render(sm * g[None, None, :].astype(np.float32)), boxes)
+    clip0 = scores["bisher"]["clip"]
+
+    def total(s):
+        return 0.15 * s["skinDev"] + 0.35 * s["cast"] + 6.0 * s["oneDir"] + 1.5 * max(0.0, s["clip"] - clip0)
+
+    tot = {k: total(v) for k, v in scores.items()}
+    best = min(tot, key=tot.get)
+    if best != "bisher" and tot[best] > tot["bisher"] - WB_B_MARGIN:
+        best = "bisher"
+    meta = {"chosen": best, "faces": len(boxes),
+            "score": {k: round(v, 2) for k, v in tot.items()},
+            "hues": {k: v["hues"] for k, v in scores.items()}, "gains": [round(float(v), 3) for v in gains_of[best]]}
+    if best == "bisher":
+        return lin, meta
+    g = gains_of[best].astype(np.float32)
+    out = lin * g[None, None, :]
+    # burnt raw highlights: keep them neutral instead of tinting them with the gains
+    mx = lin.max(2)
+    wgt = _smoothstep((mx - 0.92) / 0.06)[..., None]
+    y = (out @ lum.astype(np.float32))[..., None]
+    out = out * (1.0 - wgt) + y * wgt
+    return np.clip(out, 0.0, 1.0).astype(np.float32), meta
+
+
+def _basis_toe_b(out: np.ndarray, lab: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Open the deep shadows so dark clothes / backgrounds keep their texture for the AI: smooth toe, strength from how
+    much of the image sits in near-black. Black (L*=0) stays black; chroma grows with the lift (no grey wash)."""
+    l = lab[..., 0]
+    p2 = float(np.percentile(l[::2, ::2], 2.0))
+    dark = float(np.mean(l[::2, ::2] < 6.0))
+    amt = float(np.clip((7.0 - p2) * 0.9 + 12.0 * dark, 0.0, FACE_B_BASIS_TOE))
+    if amt < 0.4:
+        return out, lab, {"toe": 0.0, "p2": round(p2, 1)}
+    lift = amt * (l / (l + 1.5)) * np.clip(1.0 - l / 34.0, 0.0, 1.0) ** 2
+    l2 = l + lift
+    cg = np.clip(l2 / np.maximum(l, 0.5), 1.0, 1.35)
+    lab2 = lab.copy()
+    lab2[..., 0] = l2
+    lab2[..., 1:] *= cg[..., None]
+    o = np.clip(cv2.cvtColor(lab2, cv2.COLOR_LAB2RGB), 0.0, 1.0).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"toe": round(amt, 2), "p2": round(p2, 1), "dark": round(dark, 3)}
+
+
+def _skin_white_balance_b(out: np.ndarray, lab: np.ndarray, regs: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Basis for the AI: faces should already look like faces. If the median skin colour of the main faces is outside the
+    natural skin hue/chroma range (stage light, mixed light), a global white balance (linear RGB gains, luminance kept)
+    moves it part of the way into the range. Small, global, limited gains -> no local colour patches."""
+    sel = np.zeros(lab.shape[:2], bool)
+    for r in regs:
+        sel |= r["ell"]
+    sel &= (lab[..., 0] > 15.0) & (lab[..., 0] < 92.0)
+    if int(np.count_nonzero(sel)) < 60:
+        return out, lab, {"wb": 0}
+    a0, b0 = float(np.median(lab[..., 1][sel])), float(np.median(lab[..., 2][sel]))
+    l0 = float(np.median(lab[..., 0][sel]))
+    h0, c0 = float(np.degrees(np.arctan2(b0, a0)) % 360.0), float(np.hypot(a0, b0))
+    if h0 > 270.0:
+        h0 -= 360.0
+    h_t = float(np.clip(h0, *FACE_B_WB_HUE))
+    c_t = float(np.clip(c0, *FACE_B_WB_CHROMA))
+    if abs(h_t - h0) < 3.0 and abs(c_t - c0) < 3.0:
+        return out, lab, {"wb": 0, "hue": round(h0, 1), "c": round(c0, 1)}
+    a_t, b_t = c_t * float(np.cos(np.radians(h_t))), c_t * float(np.sin(np.radians(h_t)))
+    src = np.float32([[[l0, a0, b0]]]); dst = np.float32([[[l0, a_t, b_t]]])
+    s_lin = _srgb_to_linear(np.clip(cv2.cvtColor(src, cv2.COLOR_LAB2RGB), 1e-4, 1.0))[0, 0]
+    d_lin = _srgb_to_linear(np.clip(cv2.cvtColor(dst, cv2.COLOR_LAB2RGB), 1e-4, 1.0))[0, 0]
+    g = np.clip(d_lin / np.maximum(s_lin, 1e-4), 0.62, 1.60) ** FACE_B_WB_STRENGTH
+    y = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    g = g / float(np.dot(g, y))                                   # keep luminance
+    o = _linear_to_srgb(np.clip(_srgb_to_linear(np.clip(out, 0.0, 1.0)) * g[None, None, :].astype(np.float32), 0.0, 1.0)).astype(np.float32)
+    return o, cv2.cvtColor(o, cv2.COLOR_RGB2LAB), {"wb": 1, "hue": round(h0, 1), "c": round(c0, 1), "hueT": round(h_t, 1),
+                                                   "cT": round(c_t, 1), "gains": [round(float(v), 3) for v in g]}
+
+
+
+
+def _precorrect_reference_a(ref_u8: np.ndarray, fg_small: np.ndarray) -> tuple[np.ndarray, dict[str, Any] | None]:
+    """Face priority on the TARGET: if the target grade itself has blown faces, darken the reference before anything is
+    matched to it. Split: face local (<= FACE_A_LOCAL_MAX L*), then the person/foreground (<= FACE_A_FG_MAX L*),
+    the rest as global exposure, so foreground and background never drift apart more than allowed."""
+    lab = cv2.cvtColor(ref_u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    regs = _face_regions_a(ref_u8, lab)
+    if not regs:
+        return ref_u8, None
+    areas = [r["box"][2] * r["box"][3] for r in regs]
+    amax = max(areas)
+    main = [(r, a) for r, a in zip(regs, areas) if a >= 0.25 * amax]
+    meds = [float(np.median(lab[..., 0][r["ell"]])) for r, _ in main]
+    l_hi = max(meds)
+    if l_hi <= FACE_A_L_CAP + 1.0:
+        return ref_u8, {"faceL": round(l_hi, 1), "ev": 0.0}
+    y_hi = _y_from_l(l_hi)
+    l_loc = max(l_hi - FACE_A_LOCAL_MAX, FACE_A_L_CAP)
+    l_fg = max(l_loc - FACE_A_FG_MAX, FACE_A_L_CAP)
+    ev_local = float(np.log2(_y_from_l(l_loc) / y_hi))
+    ev_fg = float(np.log2(_y_from_l(l_fg) / _y_from_l(l_loc)))
+    ev_glob = float(np.clip(np.log2(_y_from_l(FACE_A_L_CAP) / _y_from_l(l_fg)), -1.5, 0.0))
+    h, w = lab.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    fg = cv2.GaussianBlur(np.clip(fg_small.astype(np.float32), 0.0, 1.0), (0, 0), 2.0)
+    blob = np.zeros((h, w), np.float32)
+    for (r, _), med in zip(main, meds):
+        fx, fy, fw, fh = r["box"]
+        k = float(np.clip((med - FACE_A_L_CAP) / max(l_hi - FACE_A_L_CAP, 1e-3), 0.0, 1.0))
+        cx, cy = fx + 0.5 * fw, fy + 0.52 * fh
+        g = np.exp(-0.5 * (((xx - cx) / (0.70 * fw)) ** 2 + ((yy - cy) / (0.80 * fh)) ** 2)).astype(np.float32)
+        blob = np.maximum(blob, np.clip(g * 1.3, 0.0, 1.0) * k)
+    blob *= np.maximum(fg, 0.5)
+    ev_map = ev_glob + ev_fg * fg + ev_local * blob
+    lin = _srgb_to_linear(ref_u8.astype(np.float32) / 255.0) * (2.0 ** ev_map)[..., None]
+    out = np.uint8(np.round(np.clip(_linear_to_srgb(np.clip(lin, 0.0, 1.0)), 0.0, 1.0) * 255.0))
+    return out, {"faceL": round(l_hi, 1), "evGlobal": round(ev_glob, 3), "evFg": round(ev_fg, 3), "evLocal": round(ev_local, 3)}
+
+
+def _face_basis_hint_a(u8: np.ndarray) -> tuple[np.ndarray, dict[str, Any] | None]:
+    """Basis image for the AI: faces not brighter than FACE_A_BASIS_L_MAX (global exposure, so the scene stays coherent)
+    and a gentle hint of face light modelling when the RAW face is very flat, so the AI does not start from a flat face."""
+    lab = cv2.cvtColor(u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)
+    regs = _face_regions_a(u8, lab)
+    if not regs:
+        if FACE_B_ENABLED:
+            o_b, _, m_b = _basis_b(u8.astype(np.float32) / 255.0, lab, [], [], [])
+            return np.uint8(np.round(np.clip(o_b, 0.0, 1.0) * 255.0)), m_b
+        return u8, None
+    areas = [r["box"][2] * r["box"][3] for r in regs]
+    amax = max(areas)
+    main = [r for r, a in zip(regs, areas) if a >= 0.25 * amax]
+    meds = [float(np.median(lab[..., 0][r["ell"]])) for r in main]
+    meta: dict[str, Any] = {"faceL": round(max(meds), 1), "ev": 0.0, "span": []}
+    out = u8.astype(np.float32) / 255.0
+    l_hi = max(meds)
+    if FACE_B_ENABLED:
+        out, lab, mb = _basis_b(out, lab, main, [a for r, a in zip(regs, areas) if a >= 0.25 * amax], regs)
+        meta.update(mb)
+        l_hi = -1.0                                            # skip the old max-face darkening
+    if l_hi > FACE_A_BASIS_L_MAX + 1.0:
+        ev = float(np.clip(np.log2(_y_from_l(FACE_A_BASIS_L_MAX) / _y_from_l(l_hi)), -1.5, 0.0))
+        out = _linear_to_srgb(np.clip(_srgb_to_linear(out) * (2.0 ** ev), 0.0, 1.0)).astype(np.float32)
+        meta["ev"] = round(ev, 3)
+        lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+    h, w = lab.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    l_ch = lab[..., 0]
+    dl = np.zeros((h, w), np.float32)
+    wsum = np.zeros((h, w), np.float32)
+    for r in main:
+        fx, fy, fw, fh = r["box"]
+        ell = r["ell"]
+        lv = l_ch[ell]
+        med = float(np.median(lv))
+        span = float(np.percentile(lv, 90) - np.percentile(lv, 10))
+        if med < 15.0 or span >= FACE_A_BASIS_SPAN_MIN:
+            meta["span"].append(round(span, 1))
+            continue
+        gain = float(np.clip(FACE_A_BASIS_SPAN_MIN / max(span, 4.0), 1.0, 1.30))
+        sig = max(1.2, 0.06 * fw)
+        lp = cv2.GaussianBlur(l_ch, (0, 0), sig)          # only the low-frequency light/shadow, no noise boost
+        cx, cy = fx + 0.5 * fw, fy + 0.52 * fh
+        blob = np.exp(-0.5 * (((xx - cx) / (0.60 * fw)) ** 2 + ((yy - cy) / (0.70 * fh)) ** 2)).astype(np.float32)
+        wmap = np.clip(blob * 1.3, 0.0, 1.0)
+        dl += wmap * (gain - 1.0) * (lp - med)
+        wsum += wmap
+        meta["span"].append([round(span, 1), round(gain, 2)])
+    if float(wsum.max()) > 0.01:
+        lab[..., 0] = np.clip(l_ch + dl / np.maximum(wsum, 1.0), 0.0, 100.0)
+        out = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0.0, 1.0)
+    return np.uint8(np.round(out * 255.0)), meta
+
+
+
+
+
+
+def _stage_face_stats_a(stages: dict[str, np.ndarray], ref_u8: np.ndarray, dst_lab: np.ndarray) -> list[dict[str, Any]]:
+    """Debug: per face statistics through the pipeline stages (small grid, reference coordinates)."""
+    res = []
+    for reg in _face_regions_a(ref_u8, dst_lab):
+        ell = reg["ell"]
+        row = {"box": [round(v) for v in reg["box"]]}
+        for name, lab in stages.items():
+            row[name] = _face_stats_a(lab, ell)
+        res.append(row)
+    return res
+
+
+
+
+# ---------------------------------------------------------------------------------------------
+# Stage 1.5: post-denoise native sharpness verification (runs BEFORE full grading)
 # ---------------------------------------------------------------------------------------------
 FACE_MIN_FOCUS = 0.069
 FACE_MIN_G98 = 0.089
@@ -1988,7 +1981,8 @@ def _judge(mode: str, vals: list[dict[str, float]]) -> tuple[bool, dict[str, flo
                     ok = False
         return ok, best
     best = vals[0]
-    return (best["foc"] >= SCENE_MIN_FOCUS and best["g98"] >= SCENE_MIN_G98 and best["st03"] >= SCENE_MIN_ST03), best
+    min_st = 1.22 if (best["foc"] >= 0.062 and best["g98"] >= 0.075) else SCENE_MIN_ST03
+    return (best["foc"] >= SCENE_MIN_FOCUS and best["g98"] >= SCENE_MIN_G98 and best["st03"] >= min_st), best
 
 
 def measure_denoised_sharpness_rgb(rgb_u8: np.ndarray) -> dict[str, Any]:

@@ -14,20 +14,15 @@
 | **Pillow** | 13.0.0 JPEG/EXIF/ICC | MIT-CMU | `licenses/third-party/pillow-LICENSE.txt` |
 | **rawpy + LibRaw** | 0.28.0 RAW decoder | MIT (`rawpy`), **CDDL-1.0** (`LibRaw`, unmodified upstream) | `licenses/third-party/rawpy-MIT.txt`, `licenses/third-party/libraw-LICENSE.txt` |
 | **tifffile** | 2026.11.26 16-bit TIFF writer | BSD-3-Clause | `licenses/third-party/tifffile-BSD-3-Clause.txt` |
-| **stable-diffusion.cpp (`sd-cli`, `libstable-diffusion.dylib`) + GGML** | Metal inference engine | MIT | `licenses/third-party/stable-diffusion-cpp-MIT.txt` |
+| **AutoLUT v4** | Colour model trained by Mario Bock, with encoders derived from DINOv2 (Meta) as implemented in timm | Apache-2.0 | `licenses/third-party/autolut-dinov2-timm-APACHE-2.0.txt` |
+| **ONNX Runtime** | 1.32.0 inference for AutoLUT and GeoCalib | MIT | Python `onnxruntime-*.dist-info`, `https://github.com/microsoft/onnxruntime` |
+| **GeoCalib (`geocalib_fields.onnx`)** | Horizon estimation | Apache-2.0 (code), CC BY 4.0 (weights) | `https://github.com/cvg/GeoCalib`, ONNX export `mprib/geocalib-fields-onnx` |
 | **SCUNet CoreML (`scunet_color_real_psnr`)** | Pre-LUT neural denoising | Apache-2.0 | `licenses/third-party/scunet-APACHE-2.0.txt` |
 | **MediaPipe Face Landmarker + TFLite** | Culling eye-blink / landmark scoring | Apache-2.0 | `licenses/third-party/mediapipe-APACHE-2.0.txt` |
 | **OpenCV Zoo YuNet (`face_detection_yunet_2023mar.onnx`)** | Fast face bounding-box detection | MIT | `licenses/third-party/yunet-MIT.txt` |
 | **Apple CoreML / Vision / ImageIO** | macOS system frameworks (native Swift helpers) | Apple System Frameworks | macOS 26+ |
 | **Tauri 2 Desktop Framework** | Application shell & Rust backend | MIT / Apache-2.0 | `https://tauri.app/` |
 | **Rust Crates (`serde`, `tokio`, `reqwest`, `objc2`, etc.)** | Backend utilities (all MIT / Apache-2.0 / BSD) | MIT / Apache-2.0 / BSD | Retrieve sources via `https://crates.io` |
-
-## Optional User-Downloaded Generative Weights (Not Bundled in DMG)
-
-To minimize installer size and preserve clean upstream weight provenance, the standalone DMG does **not** ship generative model weights inside the application bundle. On explicit user click in Step 3 of the app (or via CLI `--model-dir`), the user downloads:
-
-- **FLUX.2-klein-4B (`flux-2-klein-4b-Q4_0.gguf` + `diffusion_pytorch_model.safetensors` VAE)** — Apache-2.0 (`https://huggingface.co/black-forest-labs/FLUX.2-klein-4B`, `https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF`)
-- **Qwen3-4B Text Encoder (`Qwen3-4B-Q4_K_M.gguf`)** — Apache-2.0 (`https://huggingface.co/Qwen/Qwen3-4B-GGUF`)
 
 ## Optional Click-Only RAW Camera Profile Updates
 

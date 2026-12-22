@@ -11,7 +11,6 @@ LIB_DIR="$APP_DIR/bundle-lib"
 mkdir -p "$RT_DIR/bin" "$MODELS_DIR" "$LIB_DIR"
 
 echo "[stage] Staging photo-only binaries (Zero GPL)..."
-cp "$CLOUD_ROOT/runtime/bin/sd-cli" "$RT_DIR/bin/sd-cli"
 
 if [[ -f "$CLOUD_ROOT/runtime/bin/nuthead-photo-denoise" && -f "$CLOUD_ROOT/runtime/bin/nuthead-vision-masks" && -f "$CLOUD_ROOT/runtime/bin/nuthead-raw-decode" ]]; then
   cp "$CLOUD_ROOT/runtime/bin/nuthead-photo-denoise" "$RT_DIR/bin/"
@@ -25,6 +24,9 @@ echo "[stage] Staging bundled Python runtime..."
 rm -rf "$RT_DIR/python"
 ditto --noextattr "$CLOUD_ROOT/runtime/python" "$RT_DIR/python"
 
+# Development parts of ONNX Runtime the app never loads
+rm -rf "$RT_DIR/python/lib/python3.12/site-packages/onnxruntime/"{tools,transformers,quantization,datasets,backend}
+
 # Ensure no GPL / video-only artifacts are carried into standalone photo bundle
 rm -f "$RT_DIR/bin/ffmpeg" "$RT_DIR/bin/ffprobe" "$RT_DIR/bin/node"
 
@@ -33,6 +35,9 @@ rm -rf "$MODELS_DIR/photo_denoise.mlmodelc"
 ditto --noextattr "$CLOUD_ROOT/photo/models/photo_denoise.mlmodelc" "$MODELS_DIR/photo_denoise.mlmodelc"
 cp "$CLOUD_ROOT/photo/models/face_detection_yunet_2023mar.onnx" "$MODELS_DIR/"
 cp "$CLOUD_ROOT/photo/models/face_landmarker.task" "$MODELS_DIR/"
+cp "$CLOUD_ROOT/photo/models/geocalib_fields.onnx" "$MODELS_DIR/"
+mkdir -p "$MODELS_DIR/autolut_v4"
+cp "$CLOUD_ROOT/photo/models/autolut_v4/"*.onnx "$MODELS_DIR/autolut_v4/"
 
 if [[ -f "$CLOUD_ROOT/photo/lib/libmediapipe.dylib" ]]; then
   cp "$CLOUD_ROOT/photo/lib/libmediapipe.dylib" "$LIB_DIR/libmediapipe.dylib"

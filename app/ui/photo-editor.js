@@ -4,7 +4,7 @@
 
   const de = {
     photoTitle: "Bildbearbeitung",
-    photoDescription: "Sortiert unscharfe & geschlossene Bilder aus, bearbeitet Fotos auf Wunsch lokal per KI und benennt sie chronologisch.",
+    photoDescription: "Sortiert unscharfe & geschlossene Bilder aus, stimmt Farbe und Licht auf Wunsch lokal mit dem mitgelieferten Farbmodell ab und benennt sie chronologisch.",
     photoTabInput: "Eingabe",
     photoTabFilter: "Filter & Aussortieren",
     photoTabModel: "RAW & Bearbeitung",
@@ -51,25 +51,14 @@
     photoScanResultBad: (total, raws, bad) => `${total} Fotos gescannt (${raws} RAWs), davon ${bad} nicht lesbare RAW(s).`,
     photoModelSectionTitle: "Verarbeitung",
     photoModelSectionSub: "Läuft vollständig lokal auf deinem Mac — es verlassen keine Fotos deinen Rechner.",
-    photoEngineFluxTitle: "Aussortieren & KI-Bildbearbeitung",
-    photoEngineFluxDesc: "Sortiert unscharfe und geschlossene Aufnahmen aus und bearbeitet die ausgewählten Fotos lokal auf deinem Mac.",
+    photoEngineLutTitle: "Aussortieren & Farblook",
+    photoEngineLutDesc: "Sortiert unscharfe und geschlossene Aufnahmen aus. Danach stimmt das mitgelieferte Farbmodell Farbe und Licht jedes Fotos ab, Personen und Hintergrund getrennt. Stark verrauschte RAWs werden vorher entrauscht.",
+    photoModelBroken: "Das mitgelieferte Farbmodell fehlt. Bitte installiere die App neu oder wähle „Nur aussortieren“.",
     photoEngineFastTitle: "Nur aussortieren",
     photoEngineFastDesc: "Sortiert nur unscharfe Aufnahmen, Blinzler und Serienbilder aus und kopiert die ausgewählten Originaldateien unverändert.",
     photoCullReadyBadge: "Sofort bereit",
-    photoFluxReadyBadge: "KI-Modell bereit",
-    photoFluxMissingBadge: "KI-Modell nicht geladen",
-    photoFluxUnsupportedBadge: "Nicht kompatibel",
-    photoFluxUnsupportedGpu: "Die lokale KI-Bildbearbeitung erfordert einen Mac mit Apple Silicon und wird auf diesem Gerät nicht angeboten. Wähle stattdessen „Nur aussortieren“.",
-    photoFluxUnsupportedRam: (ram) => `Die lokale KI-Bildbearbeitung erfordert mindestens 16 GB Arbeitsspeicher (erkannt: ${ram} GB). Wähle stattdessen „Nur aussortieren“.`,
-    photoFluxUnsupportedDisk: (gb) => `Für das lokale KI-Bildmodell werden mindestens 6,5 GB freier Speicherplatz benötigt (aktuell verfügbar: ${gb} GB).`,
-    photoFluxDownloadBtn: "KI-Modell hierfür nachladen (~5,1 GB)",
-    photoFluxCancelDlBtn: "Download abbrechen",
-    photoFluxPickDirBtn: "Vorhandenen Ordner wählen…",
-    photoFluxOfflineNote: "Offline-Modus aktiv — Download pausiert. Du kannst einen lokal gespeicherten Modell-Ordner wählen oder „Nur aussortieren“ nutzen.",
-    photoFluxDlProgress: (idx, total, pct) => `Lade KI-Modell (${idx}/${total} · ${pct} %)…`,
-    photoFluxDlDone: "Lokales KI-Modell erfolgreich geladen und einsatzbereit.",
     photoStrengthLabel: "Look-Stärke",
-    photoAllowCrop: "Smart-Crop / Geraderichten übernehmen",
+    photoAllowCrop: "Schiefen Horizont automatisch geraderichten",
     photoExportTiff: "Zusätzlich verlustfreies 16-Bit TIFF exportieren",
     photoPerfModeLabel: "Auslastung (live):",
     photoPerfNormal: "Normal",
@@ -94,7 +83,6 @@
     photoEstimateNone: "Noch keine passenden Fotos gefunden.",
     photoNeedSources: "Bitte mindestens einen Foto-Ordner oder eine Bilddatei auswählen.",
     photoNeedOutput: "Bitte einen gültigen Ausgabeordner wählen (nicht identisch mit einem Eingabeordner).",
-    photoNeedFluxWeights: "Für die KI-Bildbearbeitung ist das lokale KI-Modell noch nicht geladen. Bitte erst nachladen, einen Modell-Ordner wählen oder „Nur aussortieren“ wählen.",
     photoRawModalTitle: "Nicht lesbare RAW-Dateien erkannt",
     photoRawModalSub: "Folgende RAW-Dateien konnten mit den aktuellen Profilen nicht dekodiert werden:",
     photoRawAutoBtn: "Automatisch nach RAW-Updates suchen",
@@ -110,7 +98,7 @@
 
   const en = {
     photoTitle: "Photo Processing",
-    photoDescription: "Culls blurry & closed-eye shots, optionally edits photos locally with AI, and renames them chronologically.",
+    photoDescription: "Culls blurry & closed-eye shots, optionally balances colour and light locally with the bundled colour model, and renames them chronologically.",
     photoTabInput: "Input",
     photoTabFilter: "Filter & Culling",
     photoTabModel: "RAW & Processing",
@@ -157,25 +145,14 @@
     photoScanResultBad: (total, raws, bad) => `${total} photos scanned (${raws} RAWs), ${bad} unreadable RAW(s) detected.`,
     photoModelSectionTitle: "Processing",
     photoModelSectionSub: "Runs completely locally on your Mac — no photos leave your computer.",
-    photoEngineFluxTitle: "Cull & AI photo editing",
-    photoEngineFluxDesc: "Culls blurry and closed-eye shots and edits the selected photos locally on your Mac.",
+    photoEngineLutTitle: "Cull & colour look",
+    photoEngineLutDesc: "Culls blurry and closed-eye shots. The bundled colour model then balances colour and light of every photo, people and background separately. Very noisy RAWs are denoised first.",
+    photoModelBroken: "The bundled colour model is missing. Please reinstall the app or choose “Cull only”.",
     photoEngineFastTitle: "Cull only",
     photoEngineFastDesc: "Only filters out blurry shots, blinks, and burst duplicates and copies the selected original files untouched.",
     photoCullReadyBadge: "Ready",
-    photoFluxReadyBadge: "AI model ready",
-    photoFluxMissingBadge: "AI model not installed",
-    photoFluxUnsupportedBadge: "Not compatible",
-    photoFluxUnsupportedGpu: "Local AI photo editing requires an Apple Silicon Mac and is not available on this machine. Please use “Cull only” instead.",
-    photoFluxUnsupportedRam: (ram) => `Local AI photo editing requires at least 16 GB RAM (detected: ${ram} GB). Please use “Cull only” instead.`,
-    photoFluxUnsupportedDisk: (gb) => `The local AI photo model requires at least 6.5 GB of free disk space (available: ${gb} GB).`,
-    photoFluxDownloadBtn: "Download AI model (~5.1 GB)",
-    photoFluxCancelDlBtn: "Cancel download",
-    photoFluxPickDirBtn: "Choose existing folder…",
-    photoFluxOfflineNote: "Offline mode active — download disabled. Pick a local model folder or use “Cull only”.",
-    photoFluxDlProgress: (idx, total, pct) => `Downloading AI model (${idx}/${total} · ${pct}%)…`,
-    photoFluxDlDone: "Local AI model downloaded and ready.",
     photoStrengthLabel: "Look strength",
-    photoAllowCrop: "Apply smart crop / straightening",
+    photoAllowCrop: "Straighten a tilted horizon automatically",
     photoExportTiff: "Also export lossless 16-bit TIFF",
     photoPerfModeLabel: "Workload (live):",
     photoPerfNormal: "Normal",
@@ -200,7 +177,6 @@
     photoEstimateNone: "No matching photos found yet.",
     photoNeedSources: "Please select at least one photo folder or image file.",
     photoNeedOutput: "Please choose a valid output folder (must not be identical to an input folder).",
-    photoNeedFluxWeights: "The local AI model is not installed yet. Please download it, select an existing folder, or switch to “Cull only”.",
     photoRawModalTitle: "Unreadable RAW files detected",
     photoRawModalSub: "These RAW files could not be decoded with the current camera profiles:",
     photoRawAutoBtn: "Search automatically for RAW updates",
@@ -238,10 +214,9 @@
       burstKeepCount: 1,
       minFocus: 0,
     },
-    engine: "flux2_local",
+    engine: "autolut_local",
     perfMode: "normal",
-    prompt: "",
-    strength: 0.80,
+    strength: 1.0,
     allowCrop: true,
     exportTiff: false,
     naming: {
@@ -254,7 +229,6 @@
     scanning: false,
     lastPromptedUnreadableKey: "",
     modelStatus: null,
-    downloadingModel: false,
     estimateRevision: 0,
     estimateTimer: null,
     lastEstimate: null,
@@ -278,18 +252,15 @@
         photo.culling.minFocus = 0;
         migrated = true;
       }
-      if (p.engine === "flux2_local" || p.engine === "cull_only") photo.engine = p.engine;
+      if (p.engine === "autolut_local" || p.engine === "cull_only") photo.engine = p.engine;
       else if (p.engine === "fast_local") {
         photo.engine = "cull_only";
         migrated = true;
       }
-      if (p.prompt) {
-        photo.prompt = "";
-        migrated = true;
-      }
-      if (typeof p.strength === "number") photo.strength = p.strength;
+      // migrate saved look strength if present
+      if (typeof p.lookStrength === "number") photo.strength = p.lookStrength;
       if (!Number.isFinite(photo.strength) || photo.strength < 0.2 || photo.strength > 1.0) {
-        photo.strength = 0.80;
+        photo.strength = 1.0;
         migrated = true;
       }
       if (typeof p.allowCrop === "boolean") photo.allowCrop = p.allowCrop;
@@ -306,8 +277,7 @@
         sourceMode: photo.sourceMode,
         culling: photo.culling,
         engine: photo.engine,
-        prompt: photo.prompt,
-        strength: photo.strength,
+        lookStrength: photo.strength,
         allowCrop: photo.allowCrop,
         exportTiff: photo.exportTiff,
         naming: photo.naming,
@@ -370,8 +340,7 @@
       },
       engine: photo.engine,
       perfMode: photo.perfMode === "fast" ? "fast" : "normal",
-      prompt: "",
-      strength: Number.isFinite(Number(photo.strength)) ? Math.min(1, Math.max(0.2, Number(photo.strength))) : 0.80,
+      strength: Number.isFinite(Number(photo.strength)) ? Math.min(1, Math.max(0.2, Number(photo.strength))) : 1.0,
       allowCrop: Boolean(photo.allowCrop),
       exportTiff: Boolean(photo.exportTiff),
       naming: {
@@ -419,7 +388,7 @@
     document.querySelectorAll("[data-photo-engine]").forEach((card) => {
       card.classList.toggle("is-selected", card.dataset.photoEngine === photo.engine);
     });
-    el("photo-ai-options-wrap")?.classList.toggle("hidden", photo.engine !== "flux2_local");
+    el("photo-ai-options-wrap")?.classList.toggle("hidden", photo.engine !== "autolut_local");
 
     if (el("photo-strength")) el("photo-strength").value = String(photo.strength);
     if (el("photo-strength-val")) el("photo-strength-val").textContent = `${Math.round(photo.strength * 100)} %`;
@@ -580,70 +549,18 @@
   }
 
   function renderModelStatus() {
-    const st = photo.modelStatus;
-    const badge = el("photo-flux-badge");
-    const dlBtn = el("photo-flux-dl-btn");
-    const cancelBtn = el("photo-flux-cancel-btn");
-    const pickDirBtn = el("photo-flux-pick-dir-btn");
-    const offlineNote = el("photo-flux-offline-note");
-    const unsupportedNote = el("photo-flux-unsupported-note");
-    const fluxCard = document.querySelector('[data-photo-engine="flux2_local"]');
-    const actionsRow = fluxCard?.querySelector(".photo-model-actions");
-
-    const offline = Boolean(state.settings?.offline) || Boolean(st?.offline);
-    const supported = st ? Boolean(st.modelSupported) : true;
-    const ready = Boolean(st?.modelReady) && supported;
-
-    if (!supported && photo.engine === "flux2_local") {
-      photo.engine = "cull_only";
-      savePrefs();
-      syncDomFromState();
-      scheduleEstimate();
-    }
-
-    fluxCard?.classList.toggle("is-disabled", !supported);
+    const broken = Boolean(photo.modelStatus) && !photo.modelStatus.modelReady;
+    const badge = el("photo-lut-badge");
     if (badge) {
-      badge.textContent = !supported
-        ? t("photoFluxUnsupportedBadge")
-        : ready
-        ? t("photoFluxReadyBadge")
-        : t("photoFluxMissingBadge");
-      badge.classList.toggle("is-ready", ready);
+      badge.textContent = t("photoCullReadyBadge");
+      badge.classList.toggle("hidden", broken);
     }
-
-    if (actionsRow) actionsRow.classList.toggle("hidden", !supported || ready);
-    if (dlBtn) {
-      dlBtn.disabled = !supported || offline || photo.downloadingModel;
-      dlBtn.classList.toggle("hidden", !supported || ready);
+    const note = el("photo-lut-note");
+    if (note) {
+      note.textContent = broken ? t("photoModelBroken") : "";
+      note.classList.toggle("hidden", !broken);
     }
-    if (pickDirBtn) {
-      pickDirBtn.classList.toggle("hidden", !supported || ready || photo.downloadingModel);
-    }
-    if (cancelBtn) {
-      cancelBtn.classList.toggle("hidden", !photo.downloadingModel);
-    }
-
-    if (unsupportedNote) {
-      if (!supported && st) {
-        const reason = st.unsupportedReason;
-        unsupportedNote.textContent =
-          reason === "ram"
-            ? t("photoFluxUnsupportedRam", st.ramGb || 8)
-            : reason === "disk"
-            ? t("photoFluxUnsupportedDisk", st.freeDiskGb || 0)
-            : t("photoFluxUnsupportedGpu");
-        unsupportedNote.classList.remove("hidden");
-      } else {
-        unsupportedNote.classList.add("hidden");
-      }
-    }
-
-    if (offlineNote) {
-      offlineNote.classList.toggle("hidden", !offline || !supported || ready);
-    }
-
-    el("photo-flux-config-wrap")?.classList.toggle("hidden", supported && ready);
-    el("photo-ai-options-wrap")?.classList.toggle("hidden", photo.engine !== "flux2_local");
+    el("photo-ai-options-wrap")?.classList.toggle("hidden", photo.engine !== "autolut_local");
   }
 
   function sourceExtOf(item) {
@@ -701,7 +618,7 @@
       arrow.textContent = "→";
       const right = document.createElement("code");
       right.className = "photo-prev-dst";
-      const tiffNote = photo.engine === "flux2_local" && photo.exportTiff ? " + .tiff" : "";
+      const tiffNote = photo.engine === "autolut_local" && photo.exportTiff ? " + .tiff" : "";
       right.textContent = formatOutputFilename(idx, it) + tiffNote;
       row.append(left, arrow, right);
       list.appendChild(row);
@@ -881,10 +798,10 @@
       setStep(4);
       return;
     }
-    if (photo.engine === "flux2_local" && !photo.modelStatus?.modelReady) {
+    if (photo.engine === "autolut_local" && !photo.modelStatus?.modelReady) {
       await refreshModelStatus();
       if (!photo.modelStatus?.modelReady) {
-        showToast(t("photoNeedFluxWeights"), 6000);
+        showToast(t("photoModelBroken"), 6000);
         setStep(3);
         return;
       }
@@ -1010,10 +927,7 @@
       card.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
         const chosen = card.dataset.photoEngine;
-        if (chosen === "flux2_local" && photo.modelStatus && !photo.modelStatus.modelSupported) {
-          return;
-        }
-        photo.engine = chosen === "cull_only" ? "cull_only" : "flux2_local";
+        photo.engine = chosen === "cull_only" ? "cull_only" : "autolut_local";
         syncDomFromState();
         renderModelStatus();
         renderNamingPreview();
@@ -1022,38 +936,8 @@
       });
     });
 
-    el("photo-flux-dl-btn")?.addEventListener("click", async () => {
-      photo.downloadingModel = true;
-      renderModelStatus();
-      el("photo-flux-progress-wrap")?.classList.remove("hidden");
-      try {
-        photo.modelStatus = await invoke("photo_download_model");
-        showToast(t("photoFluxDlDone"));
-      } catch (err) {
-        showToast(String(err), 6000);
-      } finally {
-        photo.downloadingModel = false;
-        el("photo-flux-progress-wrap")?.classList.add("hidden");
-        renderModelStatus();
-      }
-    });
-    el("photo-flux-cancel-btn")?.addEventListener("click", () => {
-      invoke("photo_cancel_model_download").catch(() => {});
-    });
-    el("photo-flux-pick-dir-btn")?.addEventListener("click", async () => {
-      try {
-        const dir = await invoke("pick_folder", { title: t("photoFluxPickDirBtn") });
-        if (dir) {
-          photo.modelStatus = await invoke("photo_set_model_dir", { dir });
-          renderModelStatus();
-        }
-      } catch (err) {
-        showToast(String(err), 6000);
-      }
-    });
-
     el("photo-strength")?.addEventListener("input", (e) => {
-      photo.strength = Number.isFinite(Number(e.target.value)) ? Number(e.target.value) : 0.80;
+      photo.strength = Number.isFinite(Number(e.target.value)) ? Number(e.target.value) : 1.0;
       if (el("photo-strength-val")) el("photo-strength-val").textContent = `${Math.round(photo.strength * 100)} %`;
       savePrefs();
     });
@@ -1147,15 +1031,6 @@
         if (!p || !photo.scanning) return;
         const statusEl = el("photo-scan-status");
         if (statusEl && p.total) statusEl.textContent = t("photoScanRunning", p.done || 0, p.total);
-      });
-      listenEv("photo-model-progress", (ev) => {
-        const p = ev?.payload;
-        if (!p) return;
-        const fill = el("photo-flux-progress-fill");
-        const text = el("photo-flux-progress-text");
-        const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-        if (fill) fill.style.width = `${pct}%`;
-        if (text) text.textContent = t("photoFluxDlProgress", p.fileIndex || 1, p.totalFiles || 3, pct);
       });
       listenEv("photo-raw-update-progress", (ev) => {
         const p = ev?.payload;

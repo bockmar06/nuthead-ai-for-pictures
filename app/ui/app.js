@@ -2,7 +2,7 @@
 
 window.I18N = {
   en: {
-    brandTagline: "Open-Source RAW Culling & Neural-Reference Color Transfer · By Mario Bock",
+    brandTagline: "Open-Source RAW Culling & Color Grading · By Mario Bock",
     fullSuiteCta: "Full Nuthead AI Suite ↗",
     fullSuiteLinkText: "More video & Final Cut tools in Nuthead AI ↗",
     offlineTitle: "Block all network requests (AI weights & RAW online updates)",
@@ -27,6 +27,7 @@ window.I18N = {
     jobsSub: "Live progress, runtime estimates, and exported output folders.",
     backToPipeline: "← Photo Pipeline",
     jobsEmpty: "No photo processing jobs started in this session yet.",
+    photoLongNote: "Takes longer: very noisy RAWs are denoised one by one, about a minute per photo. Best left running overnight.",
     jobCancel: "Cancel",
     jobOpenFolder: "Open folder",
     jobStatusRunning: "Running",
@@ -35,7 +36,7 @@ window.I18N = {
     jobStatusCancelled: "Cancelled",
   },
   de: {
-    brandTagline: "Open-Source RAW-Aussortierung & Neural-Reference Color Transfer · Von Mario Bock",
+    brandTagline: "Open-Source RAW-Aussortierung & Color Grading · Von Mario Bock",
     fullSuiteCta: "Komplette Nuthead AI Suite ↗",
     fullSuiteLinkText: "Weitere Video- & Final-Cut-Tools in Nuthead AI ↗",
     offlineTitle: "Alle Netzwerkzugriffe sperren (KI-Modell & RAW-Online-Updates)",
@@ -60,6 +61,7 @@ window.I18N = {
     jobsSub: "Live-Fortschritt, Restzeitschätzung und exportierte Zielordner.",
     backToPipeline: "← Zur Bildpipeline",
     jobsEmpty: "In dieser Sitzung wurden noch keine Foto-Aufträge gestartet.",
+    photoLongNote: "Dauert länger: Stark verrauschte RAWs werden einzeln entrauscht, das braucht etwa eine Minute pro Foto. Am besten über Nacht laufen lassen.",
     jobCancel: "Abbrechen",
     jobOpenFolder: "Ordner öffnen",
     jobStatusRunning: "Läuft",
@@ -229,6 +231,13 @@ function renderJobs() {
     }
     msgRow.append(msgSpan, actions);
     card.append(top, bar, msgRow);
+    // Denoising takes about a minute per noisy RAW; from a forecast of 2 h on the card says why it takes so long.
+    if (job.status === "running" && Number(job.estimatedRemainingSecs) >= 2 * 3600) {
+      const note = document.createElement("div");
+      note.className = "muted-note mt-8";
+      note.textContent = window.t("photoLongNote");
+      card.appendChild(note);
+    }
     box.appendChild(card);
   }
 }

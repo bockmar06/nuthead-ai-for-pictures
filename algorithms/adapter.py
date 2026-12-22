@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless adapter bridging Nuthead AI (Rust/Tauri) with the Python + CoreImage + FLUX.2-klein-4B pipeline."""
+"""Headless adapter bridging Nuthead AI (Rust/Tauri) with the Python + CoreImage + AutoLUT pipeline."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import queue
 import re
 import shutil
 import subprocess
@@ -39,8 +38,16 @@ from raw_compat import (
     decode_image_16bit,
 )
 from photo_core import choose_edit, edge_steepness, fingerprint, focus, group_and_select, tone
-from local_gen import DEFAULT_EDIT_PROMPT, fast_local_grade, find_sd_cli, generate_flux2_reference, resolve_flux2_files
-from reference_grade import prepare_basis_preview, render_with_reference, verify_sharpness_post_denoise
+from autolut_grade import NOISE_LIMIT, finish, prepare
+from autolut_model import model_ready
+from reference_grade import verify_sharpness_post_denoise
+
+LUT_ENGINE = "autolut_local"
+
+
+def normalize_engine(name: Any) -> str:
+    """Map legacy or empty engine names to AutoLUT color correction."""
+    return "cull_only" if str(name or LUT_ENGINE) == "cull_only" else LUT_ENGINE
 
 
 def get_system_idle_seconds() -> float:
@@ -99,7 +106,7 @@ def get_live_perf_mode(work_dir: Path | None = None, default_mode: str = "normal
 
 
 def is_idle_turbo_allowed(idle_threshold: float = 60.0, work_dir: Path | None = None, default_mode: str = "normal") -> tuple[bool, float, float]:
-    """Returns whether parallel Metal FLUX + CPU/ANE overlap is enabled (`fast` live toggle + >=22 GB RAM)."""
+    """Returns whether preparing the next photo while the current one is denoised is enabled (`fast` live toggle + >=22 GB RAM)."""
     total_ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
     idle_sec = get_system_idle_seconds()
     override = os.environ.get("NUTHEAD_TURBO_PIPELINE", "").strip().lower()
@@ -485,9 +492,9 @@ def prepare_and_cull(req: dict[str, Any]):
         models_dir = HERE / "models"
         records = []
         total = len(filtered)
-        engine_cull = str(req.get("engine") or "flux2_local")
-        cull_start = 0.02 if engine_cull == "flux2_local" else 0.05
-        cull_span = 0.04 if engine_cull == "flux2_local" else (0.30 if engine_cull == "mcp_two_stage" else 0.75)
+        engine_cull = normalize_engine(req.get("engine"))
+        cull_start = 0.02 if engine_cull == LUT_ENGINE else 0.05
+        cull_span = 0.04 if engine_cull == LUT_ENGINE else 0.75
         req_perf = str(req.get("perfMode") or "normal").strip().lower()
         if req_perf in ("fast", "normal") and not (work_dir / "perf_mode.json").is_file():
             set_live_perf_mode(req_perf, work_dir)
@@ -730,425 +737,153 @@ def cull_only_copy(src: Path, out_dir: Path, stem: str) -> dict[str, Any]:
     return dict(outputFile=str(dst), outputJpg=str(dst), copiedOriginal=True)
 
 
-def _make_grade_progress_cb(
-    idx: int,
-    total: int,
-    out_name: str,
-    base_prog: float,
-    span: float,
-    en: bool,
-    avg_item_sec: float | None = None,
-    sub_base: float = 0.0,
-):
-    sub_scale = max(0.05, 1.0 - sub_base)
+# Rough first guess (Apple M1 Max); replaced by the measured times of this Mac after the first photos.
+SEC_PER_PHOTO, SEC_DENOISE = 10.0, 70.0
 
-    def _cb(phase: str) -> None:
-        if phase == "mask":
-            rel = 0.15
-            sub_frac = sub_base + sub_scale * 0.10
-            stage = "photo_mask"
-            msg = (
-                f"Analyzing subject & light ({idx}/{total}): {out_name}"
-                if en
-                else f"Analysiere Motiv & Licht ({idx}/{total}): {out_name}"
-            )
-        elif phase == "denoise":
-            rel = 0.35
-            sub_frac = sub_base + sub_scale * 0.28
-            stage = "photo_denoise"
-            msg = (
-                f"Denoising RAW data ({idx}/{total}): {out_name}"
-                if en
-                else f"Entrausche RAW-Daten ({idx}/{total}): {out_name}"
-            )
-        else:
-            rel = 0.72
-            sub_frac = sub_base + sub_scale * 0.80
-            stage = "photo_grade"
-            msg = (
-                f"Applying look to RAW ({idx}/{total}): {out_name}"
-                if en
-                else f"Übertrage Look auf RAW ({idx}/{total}): {out_name}"
-            )
-        ev: dict[str, Any] = {
-            "type": "progress",
-            "progress": min(0.985, base_prog + rel * span),
-            "stage": stage,
-            "message": msg,
-            "itemIndex": idx,
-            "itemTotal": total,
-            "itemSubFrac": round(min(0.96, sub_frac), 3),
-        }
-        if avg_item_sec is not None:
-            ev["avgItemSec"] = round(avg_item_sec, 2)
-        emit(ev)
 
-    return _cb
+def _denoise_chance(rec: dict[str, Any]) -> float:
+    """Only for the time forecast. Whether a photo is denoised is decided by its measured visible noise."""
+    if Path(rec["path"]).suffix.lower() not in RAW_EXTENSIONS:
+        return 0.0
+    iso = float(rec.get("iso") or 0.0)
+    return 0.0 if iso < 1000 else (0.6 if iso < 2500 else 0.97)
+
+
+class _Forecast:
+    """Remaining time from the ISO values of the photos still to come and the times measured so far."""
+
+    def __init__(self, selected: list[dict[str, Any]], scale: float) -> None:
+        self.chance = [_denoise_chance(r) for r in selected]
+        self.scale = scale if 0.05 < scale < 20.0 else 1.0
+        self.plain: list[float] = []
+        self.denoise: list[float] = []
+
+    @staticmethod
+    def _median(values: list[float], prior: float) -> float:
+        v = sorted(values[-12:])
+        w = min(1.0, len(v) / 3.0)
+        return prior * (1.0 - w) + (v[len(v) // 2] * w if v else 0.0)
+
+    def add(self, seconds: float, denoise_sec: float) -> None:
+        if denoise_sec > 1.0:
+            self.denoise.append(denoise_sec)
+        self.plain.append(max(0.05, seconds - denoise_sec))
+
+    def remaining(self, idx: int, frac: float) -> float:
+        """idx: 0-based photo in progress, frac: finished share of it."""
+        a, b = self._median(self.plain, SEC_PER_PHOTO * self.scale), self._median(self.denoise, SEC_DENOISE * self.scale)
+        cost = [a + c * b for c in self.chance]
+        return max(1.0, cost[idx] * (1.0 - frac) + sum(cost[idx + 1:]))
 
 
 def cmd_run(req: dict[str, Any]) -> None:
     en = _is_en(req)
-    out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir = prepare_and_cull(req)
-    engine = req.get("engine", "flux2_local")
-    prompt = str(req.get("prompt") or "").strip()
-    strength = float(req.get("strength", 1.0))
-    allow_crop = bool(req.get("allowCrop", True))
-    export_tiff = bool(req.get("exportTiff", False))
-    model_dir = req.get("modelDir")
-    sd_cli_bin = req.get("sdCliBin")
-    vision_masks_bin = req.get("visionMasksBin")
-    denoise_bin = req.get("denoiseBin")
-    denoise_model = req.get("denoiseModel")
-
-    if engine == "flux2_local" and (find_sd_cli(sd_cli_bin) is None or resolve_flux2_files(model_dir) is None):
+    engine = normalize_engine(req.get("engine"))
+    if engine == LUT_ENGINE and not model_ready():
         raise RuntimeError(
-            (
-                "The local AI image model has not been downloaded yet. "
-                "Please download it in Step 3 or choose 'Cull photos only'."
-            )
+            "The built-in colour model is missing. Please reinstall Nuthead AI."
             if en
-            else (
-                "Das lokale KI-Bildmodell ist noch nicht vollständig geladen. "
-                "Bitte in Schritt 3 nachladen oder „Nur aussortieren“ wählen."
-            )
+            else "Das mitgelieferte Farbmodell fehlt. Bitte Nuthead AI neu installieren."
         )
-
+    out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir = prepare_and_cull(req)
+    strength = float(req.get("strength", 1.0))
+    export_tiff = bool(req.get("exportTiff", False))
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
     total = len(selected)
-    item_secs: list[float] = []
+    per = 1.0 / max(1, total)
 
-    if engine == "flux2_local" and total >= 2:
-        # Adaptive 2-stage producer-consumer pipeline:
-        # Overlaps Metal FLUX(idx+1) with CPU/ANE render_with_reference(idx) ONLY when system is idle (>=60s) & RAM >= 22 GB.
-        ref_queue: queue.Queue[tuple[int, Path | None, BaseException | None]] = queue.Queue(maxsize=1)
-        next_gate = threading.Event()
-        next_gate.set()  # Item 1 starts immediately
+    def done(idx: int, rec: dict[str, Any], res: dict[str, Any]) -> None:
+        res["index"] = idx
+        res["sourcePath"] = str(rec["path"])
+        res["captureText"] = rec.get("captureText")
+        results.append(res)
 
-        def _flux_producer() -> None:
-            for p_idx, rec_p in enumerate(selected, 1):
-                next_gate.wait()
-                next_gate.clear()
-                try:
-                    ref_p = generate_flux2_reference(
-                        Path(rec_p["path"]),
-                        work_dir / "refs",
-                        prompt,
-                        model_dir=model_dir,
-                        sd_cli_bin=sd_cli_bin,
-                        raw_decode_bin=raw_decode_bin,
-                        overrides_dir=overrides_dir,
-                    )
-                    ref_queue.put((p_idx, ref_p, None))
-                except BaseException as exc:
-                    ref_queue.put((p_idx, None, exc))
-                    return
+    if engine == LUT_ENGINE:
+        forecast = _Forecast(selected, float(req.get("speedFactor") or 1.0))
 
-        prod_thread = threading.Thread(target=_flux_producer, name="flux-producer", daemon=True)
-        prod_thread.start()
-
-        for idx, r in enumerate(selected, 1):
-            t_item0 = time.time()
-            src = Path(r["path"])
-            stem = r["targetStem"]
-            out_jpg = out_dir / f"{stem}.jpg"
-            out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
-            recent = sorted(item_secs[-12:])
-            avg_sec = float(recent[len(recent) // 2]) if recent else None
-            per_span = 0.925 / max(1, total)
-            base_prog = 0.06 + 0.925 * ((idx - 1) / max(1, total))
-            ev_gen: dict[str, Any] = {
-                "type": "progress",
-                "progress": base_prog,
-                "stage": "photo_gen",
-                "message": (
-                    f"AI reference ({idx}/{total}): {src.name} → {out_jpg.name}"
-                    if en
-                    else f"KI-Referenz ({idx}/{total}): {src.name} → {out_jpg.name}"
-                ),
-                "itemIndex": idx,
-                "itemTotal": total,
-                "itemSubFrac": 0.0,
-            }
-            if avg_sec is not None:
-                ev_gen["avgItemSec"] = round(avg_sec, 2)
-            emit(ev_gen)
-
-            q_idx, ref_img, prod_exc = ref_queue.get()
-            if prod_exc is not None:
-                raise prod_exc
-            assert q_idx == idx and ref_img is not None
-
-            turbo_now, _, _ = is_idle_turbo_allowed(60.0, work_dir=work_dir, default_mode=str(req.get("perfMode") or "normal"))
-            if idx < total and turbo_now:
-                next_gate.set()
-
-            prog_cb = _make_grade_progress_cb(
-                idx,
-                total,
-                out_jpg.name,
-                base_prog + 0.30 * per_span,
-                0.70 * per_span,
-                en,
-                avg_item_sec=avg_sec,
-                sub_base=0.30,
-            )
-            res = render_with_reference(
-                src,
-                ref_img,
-                out_jpg,
-                output_tiff=out_tiff,
-                strength=strength,
-                allow_crop=allow_crop,
+        def _prepare(rec: dict[str, Any]) -> dict[str, Any]:
+            return prepare(
+                Path(rec["path"]),
+                straighten=bool(req.get("allowCrop", True)),
                 raw_decode_bin=raw_decode_bin,
                 overrides_dir=overrides_dir,
-                vision_masks_bin=vision_masks_bin,
-                denoise_bin=denoise_bin,
-                denoise_model=denoise_model,
-                progress_cb=prog_cb,
+                vision_masks_bin=req.get("visionMasksBin"),
             )
-            if idx < total and not turbo_now:
-                next_gate.set()
 
-            if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
-                warnings.append(
-                    f"{src.name}: Crop ignored ({res['registration']['fallback']})"
-                    if en
-                    else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
-                )
-            item_secs.append(max(0.05, time.time() - t_item0))
-            res["index"] = idx - 1
-            res["sourcePath"] = str(src)
-            res["captureText"] = r.get("captureText")
-            results.append(res)
-        prod_thread.join(timeout=5.0)
-    else:
-        for idx, r in enumerate(selected, 1):
-            t_item0 = time.time()
-            src = Path(r["path"])
-            stem = r["targetStem"]
-            out_jpg = out_dir / f"{stem}.jpg"
-            out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
-            recent = sorted(item_secs[-12:])
-            avg_sec = float(recent[len(recent) // 2]) if recent else None
+        def _emit(idx: int, phase: str, frac: float, name: str) -> None:
+            de_msg, en_msg = {
+                "photo_mask": ("Analysiere Motiv & Licht", "Analyzing subject & light"),
+                "photo_denoise": ("Entrausche RAW-Daten", "Denoising RAW data"),
+                "photo_grade": ("Übertrage Look auf RAW", "Applying look to RAW"),
+            }[phase]
+            emit({
+                "type": "progress",
+                "progress": min(0.985, 0.06 + 0.925 * (idx + frac) * per),
+                "stage": phase,
+                "message": f"{en_msg if en else de_msg} ({idx + 1}/{total}): {name}",
+                "itemIndex": idx + 1,
+                "itemTotal": total,
+                "itemSubFrac": frac,
+                "etaSecs": round(forecast.remaining(idx, frac), 1),
+            })
 
-            if engine == "flux2_local":
-                per_span = 0.925 / max(1, total)
-                base_prog = 0.06 + 0.925 * ((idx - 1) / max(1, total))
-                ev_gen = {
-                    "type": "progress",
-                    "progress": base_prog,
-                    "stage": "photo_gen",
-                    "message": (
-                        f"AI reference ({idx}/{total}): {src.name} → {out_jpg.name}"
-                        if en
-                        else f"KI-Referenz ({idx}/{total}): {src.name} → {out_jpg.name}"
-                    ),
-                    "itemIndex": idx,
-                    "itemTotal": total,
-                    "itemSubFrac": 0.0,
-                }
-                if avg_sec is not None:
-                    ev_gen["avgItemSec"] = round(avg_sec, 2)
-                emit(ev_gen)
-                ref_img = generate_flux2_reference(
-                    src,
-                    work_dir / "refs",
-                    prompt,
-                    model_dir=model_dir,
-                    sd_cli_bin=sd_cli_bin,
-                    raw_decode_bin=raw_decode_bin,
-                    overrides_dir=overrides_dir,
-                )
-                prog_cb = _make_grade_progress_cb(
-                    idx,
-                    total,
-                    out_jpg.name,
-                    base_prog + 0.30 * per_span,
-                    0.70 * per_span,
-                    en,
-                    avg_item_sec=avg_sec,
-                    sub_base=0.30,
-                )
-                res = render_with_reference(
-                    src,
-                    ref_img,
+        with ThreadPoolExecutor(1, thread_name_prefix="photo-prepare") as ahead:
+            upcoming = None
+            for idx, r in enumerate(selected):
+                t_item0 = time.time()
+                src = Path(r["path"])
+                stem = r["targetStem"]
+                out_jpg = out_dir / f"{stem}.jpg"
+                out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
+                _emit(idx, "photo_mask", 0.0, f"{src.name} → {out_jpg.name}")
+                state = upcoming.result() if upcoming is not None else _prepare(r)
+                # "Fast": prepare the next photo on the CPU while this one is denoised on the GPU
+                fast, _, _ = is_idle_turbo_allowed(work_dir=work_dir, default_mode=str(req.get("perfMode") or "normal"))
+                upcoming = ahead.submit(_prepare, selected[idx + 1]) if fast and idx + 1 < total else None
+                forecast.chance[idx] = 1.0 if state["noise"] >= NOISE_LIMIT else 0.0
+                denoising = bool(forecast.chance[idx])
+
+                def _cb(phase: str) -> None:
+                    if phase == "denoise":
+                        _emit(idx, "photo_denoise", 0.10, out_jpg.name)
+                    else:
+                        _emit(idx, "photo_grade", 0.95 if denoising else 0.70, out_jpg.name)
+
+                res = finish(
+                    state,
                     out_jpg,
                     output_tiff=out_tiff,
                     strength=strength,
-                    allow_crop=allow_crop,
-                    raw_decode_bin=raw_decode_bin,
-                    overrides_dir=overrides_dir,
-                    vision_masks_bin=vision_masks_bin,
-                    denoise_bin=denoise_bin,
-                    denoise_model=denoise_model,
-                    progress_cb=prog_cb,
+                    denoise_bin=req.get("denoiseBin"),
+                    denoise_model=req.get("denoiseModel"),
+                    progress_cb=_cb,
                 )
-                if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
-                    warnings.append(
-                        f"{src.name}: Crop ignored ({res['registration']['fallback']})"
-                        if en
-                        else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
-                    )
-            else:
-                per_span = 0.185 / max(1, total)
-                base_prog = 0.80 + 0.185 * ((idx - 1) / max(1, total))
-                dst_name = f"{stem}{src.suffix}"
-                ev_cp: dict[str, Any] = {
-                    "type": "progress",
-                    "progress": base_prog,
-                    "stage": "photo_copy",
-                    "message": (
-                        f"Copying selection ({idx}/{total}): {src.name} → {dst_name}"
-                        if en
-                        else f"Kopiere Auswahl ({idx}/{total}): {src.name} → {dst_name}"
-                    ),
-                    "itemIndex": idx,
-                    "itemTotal": total,
-                    "itemSubFrac": 0.0,
-                }
-                if avg_sec is not None:
-                    ev_cp["avgItemSec"] = round(avg_sec, 2)
-                emit(ev_cp)
-                res = cull_only_copy(src, out_dir, stem)
-
-            item_secs.append(max(0.05, time.time() - t_item0))
-            res["index"] = idx - 1
-            res["sourcePath"] = str(src)
-            res["captureText"] = r.get("captureText")
-            results.append(res)
-
-    write_final_report(out_dir, records, results, warnings, en=en)
-    emit({
-        "type": "done",
-        "outputDir": str(out_dir),
-        "exportedCount": len(results),
-        "warnings": warnings,
-        "reportPath": str(out_dir / "report.json"),
-    })
-
-
-def cmd_prepare_mcp(req: dict[str, Any]) -> None:
-    en = _is_en(req)
-    out_dir, work_dir, records, selected, raw_decode_bin, overrides_dir = prepare_and_cull(req)
-    previews_dir = Path(req.get("previewsDir") or (out_dir / "mcp_previews")).resolve()
-    previews_dir.mkdir(parents=True, exist_ok=True)
-
-    manifest_items = []
-    total = len(selected)
-    for idx, r in enumerate(selected):
-        src = Path(r["path"])
-        p_path = previews_dir / f"{r['targetStem']}_basis.jpg"
-        emit({
-            "type": "progress",
-            "progress": 0.36 + 0.54 * ((idx + 1) / max(1, total)),
-            "stage": "photo_prepare_mcp",
-            "message": (
-                f"Preparing preview for MCP ({idx + 1}/{total}): {src.name}"
-                if en
-                else f"Bereite Vorschau für MCP vor ({idx + 1}/{total}): {src.name}"
-            ),
-        })
-        _, tw, th, exp = prepare_basis_preview(
-            src, p_path, max_edge=512, raw_decode_bin=raw_decode_bin, overrides_dir=overrides_dir
-        )
-        manifest_items.append({
-            "photoIndex": idx,
-            "sourcePath": str(src),
-            "fileName": src.name,
-            "previewPath": str(p_path),
-            "width": tw,
-            "height": th,
-            "camera": r.get("camera"),
-            "captureText": r.get("captureText"),
-            "targetStem": r["targetStem"],
-            "firstPassExposure": round(exp, 3),
-        })
-
-    manifest_path = previews_dir / "manifest.json"
-    manifest_path.write_text(json.dumps({"items": manifest_items}, ensure_ascii=False, indent=2), encoding="utf-8")
-    emit({
-        "type": "prepared",
-        "outputDir": str(out_dir),
-        "previewsDir": str(previews_dir),
-        "manifestPath": str(manifest_path),
-        "items": manifest_items,
-        "selectedCount": len(manifest_items),
-        "totalScanned": len(records),
-    })
-
-
-def cmd_finish_mcp(req: dict[str, Any]) -> None:
-    en = _is_en(req)
-    overrides_dir = inject_override_site_packages(req.get("overridesDir"))
-    raw_decode_bin = find_raw_decode_bin(req.get("rawDecodeBin"))
-    vision_masks_bin = req.get("visionMasksBin")
-    denoise_bin = req.get("denoiseBin")
-    denoise_model = req.get("denoiseModel")
-    out_dir = Path(req["outputDir"]).resolve()
-    items = req["items"]
-    refs = req["references"]  # dict {str(photoIndex): path} or list of {"photoIndex": i, "referencePath": p}
-    if isinstance(refs, list):
-        ref_map = {int(entry["photoIndex"]): Path(entry["referencePath"]) for entry in refs}
+                del state
+                forecast.add(time.time() - t_item0, res["sec"]["denoise"])
+                done(idx, r, res)
     else:
-        ref_map = {int(k): Path(v) for k, v in refs.items()}
-
-    strength = float(req.get("strength", 1.0))
-    allow_crop = bool(req.get("allowCrop", True))
-    export_tiff = bool(req.get("exportTiff", False))
-    records = json.loads((out_dir / "selection.json").read_text(encoding="utf-8")).get("records", []) if (out_dir / "selection.json").is_file() else []
-
-    results = []
-    warnings = []
-    total = len(items)
-    for idx, item in enumerate(items, 1):
-        p_idx = int(item["photoIndex"])
-        src = Path(item["sourcePath"])
-        stem = item["targetStem"]
-        out_jpg = out_dir / f"{stem}.jpg"
-        out_tiff = (out_dir / "TIFF" / f"{stem}.tif") if export_tiff else None
-        per_span = 0.09 / max(1, total)
-        base_prog = 0.90 + 0.09 * ((idx - 1) / max(1, total))
-        ref_path = ref_map.get(p_idx)
-        if ref_path is not None and ref_path.is_file():
-            prog_cb = _make_grade_progress_cb(idx, total, out_jpg.name, base_prog, per_span, en)
-            res = render_with_reference(
-                src,
-                ref_path,
-                out_jpg,
-                output_tiff=out_tiff,
-                strength=strength,
-                allow_crop=allow_crop,
-                raw_decode_bin=raw_decode_bin,
-                overrides_dir=overrides_dir,
-                vision_masks_bin=vision_masks_bin,
-                denoise_bin=denoise_bin,
-                denoise_model=denoise_model,
-                progress_cb=prog_cb,
-            )
-            if isinstance(res.get("registration"), dict) and "fallback" in res["registration"]:
-                warnings.append(
-                    f"{src.name}: Crop ignored ({res['registration']['fallback']})"
+        for idx, r in enumerate(selected):
+            src = Path(r["path"])
+            dst_name = f"{r['targetStem']}{src.suffix}"
+            emit({
+                "type": "progress",
+                "progress": 0.80 + 0.185 * idx * per,
+                "stage": "photo_copy",
+                "message": (
+                    f"Copying selection ({idx + 1}/{total}): {src.name} → {dst_name}"
                     if en
-                    else f"{src.name}: Zuschnitt ignoriert ({res['registration']['fallback']})"
-                )
-        else:
-            res = cull_only_copy(src, out_dir, stem)
-            warnings.append(
-                f"{src.name}: No reference provided — original file copied."
-                if en
-                else f"{src.name}: Keine Referenz übergeben — Originaldatei kopiert."
-            )
-        res["index"] = p_idx
-        res["sourcePath"] = str(src)
-        res["captureText"] = item.get("captureText")
-        results.append(res)
+                    else f"Kopiere Auswahl ({idx + 1}/{total}): {src.name} → {dst_name}"
+                ),
+            })
+            done(idx, r, cull_only_copy(src, out_dir, r["targetStem"]))
 
     write_final_report(out_dir, records, results, warnings, en=en)
     emit({
         "type": "done",
         "outputDir": str(out_dir),
         "exportedCount": len(results),
+        "denoisedCount": sum(1 for x in results if x.get("denoised")),
         "warnings": warnings,
         "reportPath": str(out_dir / "report.json"),
     })
@@ -1159,18 +894,12 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--scan", action="store_true")
     group.add_argument("--run", action="store_true")
-    group.add_argument("--prepare-mcp", action="store_true")
-    group.add_argument("--finish-mcp", action="store_true")
     args = parser.parse_args()
     req = json.loads(sys.stdin.read())
     if args.scan:
         cmd_scan(req)
     elif args.run:
         cmd_run(req)
-    elif args.prepare_mcp:
-        cmd_prepare_mcp(req)
-    elif args.finish_mcp:
-        cmd_finish_mcp(req)
 
 
 if __name__ == "__main__":

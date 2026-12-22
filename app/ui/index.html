@@ -13,9 +13,9 @@
       <div class="standalone-brand-copy">
         <div class="standalone-brand-row">
           <span class="standalone-brand-title">Nuthead AI for Pictures</span>
-          <span class="hero-version">v1.1.0</span>
+          <span class="hero-version">v1.3.0</span>
         </div>
-        <span class="standalone-brand-sub" data-i18n="brandTagline">Open-Source RAW Culling &amp; Neural-Reference Color Transfer · By Mario Bock</span>
+        <span class="standalone-brand-sub" data-i18n="brandTagline">Open-Source RAW Culling &amp; Color Grading · By Mario Bock</span>
       </div>
     </div>
 
@@ -53,7 +53,7 @@
       <div class="mode-header">
         <div>
           <h1 data-i18n="photoTitle">Photo Processing</h1>
-          <p class="mode-desc" data-i18n="photoDescription">Culls blurry &amp; closed-eye shots, optionally edits photos locally with AI, and renames them chronologically.</p>
+          <p class="mode-desc" data-i18n="photoDescription">Culls blurry &amp; closed-eye shots, optionally balances colour and light locally with the bundled colour model, and renames them chronologically.</p>
         </div>
         <div class="photo-stepper" role="tablist" aria-label="Steps">
           <button type="button" class="step-pill active" data-photo-step="1"><span>1</span> <span data-i18n="photoTabInput">Input</span></button>
@@ -182,9 +182,11 @@
           <!-- Mandatory Prominent Attribution Banner (LICENSE Section 3(b)) -->
           <div class="attribution-banner mt-12">
             <div class="attribution-copy">
-              <strong>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms</strong>
+              <strong>Color correction with AutoLUT &amp; Nuthead AI for Pictures by Mario Bock</strong>
               <span class="attribution-links">
-                <button type="button" class="link-btn" data-external-url="https://github.com/bockmar06/nuthead-ai-for-pictures">GitHub &amp; Whitepaper ↗</button>
+                <button type="button" class="link-btn" data-external-url="https://github.com/bockmar06/nuthead-ai-for-pictures">GitHub &amp; Architecture ↗</button>
+                <span class="sep-dot">·</span>
+                <button type="button" class="link-btn" data-external-url="https://github.com/bockmar06/autolut">AutoLUT v4 Model ↗</button>
                 <span class="sep-dot">·</span>
                 <button type="button" class="link-btn" data-external-url="https://bewegtbild-bock.de/nuthead-ai" data-i18n="fullSuiteLinkText">More video &amp; Final Cut tools in Nuthead AI ↗</button>
               </span>
@@ -192,26 +194,13 @@
           </div>
 
           <div class="engine-grid mt-12">
-            <div class="engine-card is-selected" data-photo-engine="flux2_local">
+            <div class="engine-card is-selected" data-photo-engine="autolut_local">
               <div class="engine-head">
-                <h3 data-i18n="photoEngineFluxTitle">Cull &amp; AI photo editing</h3>
-                <span id="photo-flux-badge" class="status-badge">Checking…</span>
+                <h3 data-i18n="photoEngineLutTitle">Cull &amp; colour look</h3>
+                <span id="photo-lut-badge" class="status-badge is-ready" data-i18n="photoCullReadyBadge">Ready</span>
               </div>
-              <p class="engine-desc" data-i18n="photoEngineFluxDesc">Culls blurry and closed-eye shots and edits the selected photos locally on your Mac.</p>
-
-              <div id="photo-flux-config-wrap" class="photo-flux-config mt-10">
-                <p id="photo-flux-unsupported-note" class="warn-note hidden"></p>
-                <p id="photo-flux-offline-note" class="warn-note hidden" data-i18n="photoFluxOfflineNote">Offline mode active — download disabled. Pick a local model folder or use “Cull only”.</p>
-                <div class="photo-model-actions">
-                  <button id="photo-flux-dl-btn" type="button" class="btn-primary" data-i18n="photoFluxDownloadBtn">Download AI model (~5.1 GB)</button>
-                  <button id="photo-flux-cancel-btn" type="button" class="btn-secondary hidden" data-i18n="photoFluxCancelDlBtn">Cancel download</button>
-                  <button id="photo-flux-pick-dir-btn" type="button" class="btn-secondary" data-i18n="photoFluxPickDirBtn">Choose existing folder…</button>
-                </div>
-                <div id="photo-flux-progress-wrap" class="dl-progress-wrap hidden mt-10">
-                  <div class="dl-progress-bar"><div id="photo-flux-progress-fill" class="dl-progress-fill" style="width:0%"></div></div>
-                  <div id="photo-flux-progress-text" class="dl-progress-text"></div>
-                </div>
-              </div>
+              <p class="engine-desc" data-i18n="photoEngineLutDesc">Culls blurry and closed-eye shots. The bundled colour model then balances colour and light of every photo, people and background separately. Very noisy RAWs are denoised first.</p>
+              <p id="photo-lut-note" class="warn-note hidden"></p>
             </div>
 
             <div class="engine-card" data-photo-engine="cull_only">
@@ -228,12 +217,12 @@
               <div>
                 <div class="range-head">
                   <label class="field-label" for="photo-strength" data-i18n="photoStrengthLabel">Look strength</label>
-                  <span id="photo-strength-val" class="mono-val">80 %</span>
+                  <span id="photo-strength-val" class="mono-val">100 %</span>
                 </div>
-                <input id="photo-strength" type="range" min="0.2" max="1.0" step="0.05" value="0.80" class="range-input" />
+                <input id="photo-strength" type="range" min="0.2" max="1.0" step="0.05" value="1.00" class="range-input" />
               </div>
               <div class="check-col">
-                <label class="check-pill"><input id="photo-allow-crop" type="checkbox" checked /> <span data-i18n="photoAllowCrop">Apply smart crop / straightening</span></label>
+                <label class="check-pill"><input id="photo-allow-crop" type="checkbox" checked /> <span data-i18n="photoAllowCrop">Straighten a tilted horizon automatically</span></label>
                 <label class="check-pill"><input id="photo-export-tiff" type="checkbox" /> <span data-i18n="photoExportTiff">Also export lossless 16-bit TIFF</span></label>
                 <div class="mt-10" style="display:flex;align-items:center;gap:10px;">
                   <span class="muted-inline" data-i18n="photoPerfModeLabel">Workload (live):</span>
@@ -308,7 +297,7 @@
         </div>
 
         <div class="attribution-inline mt-12">
-          <span>Powered by Mario Bock's Nuthead AI RAW Neural-Reference Transfer Algorithms (<code>github.com/bockmar06/nuthead-ai-for-pictures</code>)</span>
+          <span>Color correction with AutoLUT &amp; Nuthead AI for Pictures by Mario Bock (<code>github.com/bockmar06/nuthead-ai-for-pictures</code>)</span>
         </div>
 
         <div class="step-footer">

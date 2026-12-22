@@ -142,11 +142,11 @@ fn default_photo_start_number() -> u32 {
 }
 
 fn default_photo_engine() -> String {
-    "flux2_local".to_string()
+    "autolut_local".to_string()
 }
 
 fn default_photo_strength() -> f64 {
-    0.80
+    1.0
 }
 
 fn default_ui_language() -> String {
@@ -165,13 +165,11 @@ pub struct PhotoConfig {
     pub filters: PhotoFilters,
     #[serde(default)]
     pub culling: PhotoCullingConfig,
-    /// `"flux2_local" | "cull_only"`
+    /// `"autolut_local" | "cull_only"` (older names: `photo::normalize_engine`)
     #[serde(default = "default_photo_engine")]
     pub engine: String,
     #[serde(default)]
     pub perf_mode: String,
-    #[serde(default)]
-    pub prompt: String,
     #[serde(default = "default_photo_strength")]
     pub strength: f64,
     #[serde(default = "default_true")]

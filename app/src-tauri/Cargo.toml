@@ -1,7 +1,7 @@
 [package]
 name = "nuthead-ai-for-pictures"
-version = "1.2.4"
-description = "Nuthead AI for Pictures — Open-Source RAW Culling & Neural-Reference Color Transfer"
+version = "1.3.0"
+description = "Nuthead AI for Pictures — Local RAW Culling & Automatic Color Correction"
 authors = ["Mario Bock <34538005+bockmar06@users.noreply.github.com>"]
 edition = "2021"
 

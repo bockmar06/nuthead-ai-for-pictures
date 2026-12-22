@@ -1,99 +1,118 @@
 # Nuthead AI for Pictures
 
-**Full-Resolution RAW Culling & Piecewise Neural-Reference Color Transfer**
+<p align="center">
+  <strong>Local RAW Culling &amp; Automatic Neutral Color Correction for Apple Silicon macOS.</strong><br>
+  Zero cloud uploads. Zero subscriptions. Real 16-bit detail preserved. Powered by <a href="https://github.com/bockmar06/autolut">AutoLUT v4</a>.
+</p>
 
-*Authored by **Mario Bock**, Independent Researcher* · [Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf) · [Full Nuthead AI Video + Photo Suite](https://bewegtbild-bock.de/nuthead-ai) · **Apache-2.0 + Prominent UI Credit (`with algorithm by Mario Bock`)**
+<p align="center">
+  <a href="https://github.com/bockmar06/nuthead-ai-for-pictures/releases/tag/v1.3.0"><img alt="Download v1.3.0" src="https://img.shields.io/badge/Download-v1.3.0%20DMG-2563eb?logo=apple&logoColor=white"></a>
+  <a href="https://bewegtbild-bock.de/nuthead-ai-pictures/"><img alt="Website" src="https://img.shields.io/badge/Website-DE%20%7C%20EN-0ea5e9"></a>
+  <a href="https://github.com/bockmar06/autolut"><img alt="AutoLUT v4" src="https://img.shields.io/badge/Model-AutoLUT%20v4-0f172a"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0%20%2B%20Attribution-16a34a"></a>
+</p>
 
-![Nuthead AI for Pictures — Original RAW, AI Color Guide, and Graded Full-Res RAW](paper/figures/fig1_hero_overview.jpg)
-
----
-
-## The Core Idea: Semantic Color Oracle + Untouched 16-Bit Sensor Pixels
-
-Automated full-resolution RAW editing breaks whenever pure generative AI or pure global LUTs work alone:
-- **Direct AI editing** judges difficult light remarkably well (lifting backlit couples, balancing night/stage light, unwinding heavy neon casts), yet caps export resolution near `1024 px`, alters micro-geometry, and clips bright whites.
-- **Global LUTs** preserve megapixel sharpness completely, yet cannot brighten shaded faces behind sunlit clouds or separate colors when monochromatic lighting clusters every pixel into one tight corner of the color wheel.
-
-**Nuthead AI for Pictures enforces one strict invariant: zero AI-generated pixels ever leave the measurement stage.** Instead, a bounded `1024 px` generative image acts purely as an aesthetic color and exposure guide, while 100% of spatial detail stays anchored on your original 16-bit camera RAW:
-
-![End-to-End Pipeline Order](paper/figures/fig2_pipeline_concept.svg)
-
-### More Challenging Lighting Scenarios (`Original RAW` → `AI Guide` → `Graded Full-Res RAW`)
-
-![Additional Lighting Examples Including Magenta Stage Light Recovery](paper/figures/fig3_more_lighting_examples.jpg)
+<p align="center">
+  <a href="https://github.com/bockmar06/nuthead-ai-for-pictures/releases/tag/v1.3.0">Download macOS DMG (v1.3.0)</a> ·
+  <a href="https://bewegtbild-bock.de/nuthead-ai-pictures/">Product Page</a> ·
+  <a href="docs/ARCHITECTURE.md">Technical Architecture</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/bockmar06/autolut">AutoLUT v4 Model</a>
+</p>
 
 ---
 
-## Step-by-Step How It Works
-
-### 1. Why RAW Must Be Prepared Before the AI Sees It (`fig4`)
-If you pass an underexposed, strongly cast-tinted RAW straight into a generative model—or generate from scratch—you either get washed-out shadows or a generic synthetic "AI look." Instead:
-- **Culling & Horizon Alignment:** Drops blurry/motion-blurred frames (via noise-cleaned multiscale edge steepness), closes-eye blinks, and burst duplicates automatically (checkboxes only, zero manual threshold sliders), then levels roll/tilt from camera metadata.
-- **Shared Linear Preconditioning:** Unwinds heavy monochromatic casts (like the pink stage wash in Row 1 below), spreads midtone hues around the color wheel, and automatically detects dark scenes (`dark_mood`, when `>55%` of linear luminance falls below `0.015`) so night skies and dark shadows stay deep instead of lifting into flat gray.
-- **Why `1024 px` Resolution Matters:** Lower oracle sizes blur facial features and tempt diffusion/flow models to push heavy global contrast. At `1024 px`, eyes, skin, and fine edges remain crisp—producing calmer, neutral contrast and accurate color targets guided by a structured photographic hint rather than an imagined scene.
-
-![RAW Preparation for the AI Color Guide](paper/figures/fig4_raw_preparation_for_ai.jpg)
-
-### 2. How Colors & Brightness Transfer Step-by-Step Onto Your RAW (`fig5`)
-Once the `1024 px` AI Color Guide exists, the pipeline returns directly to your **untouched full-resolution 16-bit sensor array** (running fast flat-patch Immerkaer denoising *before* LUT curves only when genuine sensor noise is detected, while saving the authentic monochrome RAW luminance-detail differential):
-
-![Step-by-Step Transfer From Preconditioned RAW and Matte Split to Final Grade](paper/figures/fig5_ai_to_raw_walkthrough.jpg)
-
-1. **Global Alignment + Soft Foreground/Background Split:** Vision segmentation refined with a pure-OpenCV 3-channel RGB Fast Guided Filter separates subjects from the environment so each receives its own smooth 1D lightness curve.
-2. **Linked Dual $65^3$ CIE $L^*a^*b^*$ 3D LUTs:** Paired foreground and background 3D lattices—both regularized tightly toward a 40-cluster entropic Sinkhorn Shared Scene prior so foreground and background never diverge wildly or create halos—unwrap severe stage casts (`A7403803`) back into balanced skin tones and crisp whites.
-
-### 3. Perceptual Safety Checks & 100% Real Original RAW Grain (`fig6`)
-- **Decoupled Curve & Chromatic Verification:** Top row confirms clean separation between backlit lift, `dark_mood` shadow-toe lock (`L* -> 0`), and `(a*, b*)` color-wheel centering on `A7403803`.
-- **Worst-Case Adaptive Skin Safety Check:** Compares post-LUT facial dynamics against the original RAW. Crisp, contrast-rich studio portraits (`A7S08235`, `calm_w = 0.020`) keep lively full color (`dE = 2.63`), whereas flat, overly orange indoor shots scale smooth restraint (`0.32–0.69`), followed by a pure-$L^*$ `tanh` highlight shoulder (`L* > 89`).
-- **Pre-LUT Noise Gate + Real RAW Differential Grain:** Clean ISO 100–640 captures skip denoising completely (`skipped_clean`, zero texture loss). Heavy high-ISO shots (`ISO 12,800`, `DSC02982`) are denoised pre-LUT so chroma speckles never bend nonlinearly, then blend back a subtle fraction of the **original RAW's own monochrome luminance residual (`orig_y - cln_y`)**—zero synthetic PRNG grain anywhere.
-
-![Curves, Color Spread, Skin Safety Check, Highlights and Pre-LUT Noise Gate](paper/figures/fig6_curves_skin_and_denoise.jpg)
-
-### 4. Supporting Automated Culling & Idle-Aware Execution (Summary)
-Before grading runs, automated **two-stage culling** first filters obvious blur/shaken shots (`edge_steepness` ratio of `grad(0.5)/grad(2.8)`), closed eyes (Eye Aspect Ratio + look-down-safe blendshapes), and bursts via grayscale ORB + RANSAC alignment with open-eye preference. Any noisy or borderline winner (`ISO >= 2500` or borderline focus) then undergoes a fast **post-denoise 1:1 sharpness verification** (`verify_sharpness_post_denoise`: 1-tile CoreML `SCUNet` on the native face or focal-plane patch in ~3 s) before invoking `FLUX.2`, automatically promoting sharp burst alternatives if a frame was only artificially sharpened by sensor noise. During batch execution, an **idle-aware 2-stage pipeline** overlaps `FLUX.2` oracle generation on the GPU with full-resolution RAW grading on CPU/ANE only when desktop input has been idle (`>= 60 s`, `>= 22 GB` RAM), falling back seamlessly to quiet sequential execution during active user work.
+> **Standalone Open-Source Photo App from the Nuthead Ecosystem:**
+> - **This app (`Nuthead AI for Pictures`)** is the dedicated, open-source macOS desktop application for culling and automatic **Color Correction** (neutral, balanced colors — creative film looks stay a separate optional step).
+> - **[AutoLUT v4 (`bockmar06/autolut`)](https://github.com/bockmar06/autolut)** is the standalone ML Color Correction model used as the final color layer — available with weights, whitepaper, and Mac CLI.
+> - **[Nuthead AI (`bockmar06/nuthead-ai`)](https://github.com/bockmar06/nuthead-ai)** ([Website](https://bewegtbild-bock.de/nuthead-ai/)) includes the exact same Photo Color Correction engine plus A-roll rough cuts, B-roll sync, a Final Cut Pro Color Correction Beta, and a local 61-tool MCP server.
 
 ---
 
-## Verified 13-Scene Sony RAW Benchmark (`v1.2.2` Engine)
+## Before & After: Neutral Color Correction on Real RAWs
 
-Across 13 full-resolution Sony ARW scenes (`ILCE-7M4`, `ILCE-7SM3`, `ILCE-7M3`, `ILCE-6500`; `ISO 100–12,800`, 12–33 MP):
+Every example below was processed **100% locally** from unedited camera `.ARW` files on Apple Silicon:
 
-| Metric | Measured Result (`v1.2.2` Engine) |
-|---|---|
-| Synthesized geometry / fake grain | **0.0%** (100% native 16-bit pixels + genuine RAW luma residual) |
-| Color fidelity vs. AI oracle ($n = 13$) | **Mean Foreground $\Delta E_{76} = 3.98$** · **Overall $\Delta E_{76} = 4.05$** |
-| Highlight clipping ($L^* > 98\%$) | **0.008%** (**271× less** than naive RAW `2.172%`; **93× less** than AI guide `0.744%`) |
-| Clean-RAW Noise Gate separation | **4 / 13 Clean Skipped (`0.611–0.716`)** vs. **9 / 13 Pre-LUT Denoised (`1.936–9.829`)** |
-| Unified Blur & Burst-Blink Verification | **34 / 34 (100%)** on blur/sharp matrix + live burst blink-sibiling deduplication |
-
-Read the complete intuitive walkthrough (**Part I**) and exact mathematical equations (**Part II**) in the **[Technical Whitepaper (PDF)](paper/Nuthead_AI_RAW_Neural_Reference_Transfer.pdf)** (also [`paper/whitepaper.md`](paper/whitepaper.md) and [`paper/whitepaper.tex`](paper/whitepaper.tex)).
+![Nuthead AI for Pictures Naive RAW vs Final Neutral Color Correction](assets/fig_pictures_hero.jpg)
 
 ---
 
-## Next Step & Outlook: 1:1 Transfer to Video Footage (Log & RAW)
+## How the Workflow Works (Plain-Language)
 
-This entire architecture was engineered from day one so that **stills and video share the exact same mathematical core**. Modern automatic segmentation tools already generate clean, temporally stable foreground/background mattes for video, and every downstream component—mode-adaptive preconditioning, noise-gated denoising, linked dual $65^3$ CIE $L^*a^*b^*$ LUTs, continuous skin calibration, and pure-$L^*$ highlight protection—is ready today and transfers **1:1 to video footage** (Sony S-Log3, Apple Log, ARRI LogC3/C4, or CinemaDNG/RAW). Evaluating the semantic AI oracle on just 1–3 keyframes per editorial cut yields standard `.cube` LUTs + smooth curves with zero temporal shimmer.
+Nuthead AI for Pictures automates the repetitive technical preparation of large photo shoots so you start every edit with clean, neutral, balanced files — without losing real lens sharpness or sensor texture:
 
-**The standalone Proof of Concept will follow shortly, with the full production implementation releasing directly inside [Nuthead AI](https://bewegtbild-bock.de/nuthead-ai).**
+1. **Smart 2-Stage Culling:** Automatically filters out blurred or shaken shots, closed eyes (while sparing natural downward glances), and near-duplicate bursts — keeping the sharpest open-eye winner.
+2. **Horizon Leveling & RAW Basis Preparation:** Decodes RAW files in full `16-bit` with **LibRaw**, straightens tilted horizons gently, and builds a clean, exposure- and white-balance-prepared basis without crushing shadows or clipping highlights.
+3. **Soft Foreground & Background Layers:** Uses **Apple Vision** with color-tightened edges to separate people or main subjects from the background softly — so a backlit person and a bright sky each get natural exposure and balanced color without hard halos.
+4. **Sensor-Aware Denoising + Real Grain Return:** Predicts how much noise the camera sensor leaves *in the finished picture*. Clean low-ISO RAWs skip denoising completely. Noisy high-ISO shots are cleaned **before** color correction so rainbow color noise never explodes — then a gentle touch of real **monochrome luminance grain** is returned for a natural, film-like texture.
+5. **Final Neutral Color Correction ([AutoLUT v4](https://github.com/bockmar06/autolut)):** Applies harmonized `65³` 3D LUTs predicted from a `1000 px` preview directly to the untouched full-resolution `16-bit` image, outputting neutral, balanced colors ready for delivery or an optional creative look afterwards.
+
+![Nuthead AI for Pictures Local RAW Workflow Pipeline](assets/fig_pictures_pipeline.svg)
 
 ---
 
-## Standalone macOS App, CLI & License
+## Technical Highlights
 
-Prebuilt signed & Apple-notarized installer available in **[GitHub Releases](https://github.com/bockmar06/nuthead-ai-for-pictures/releases)** (model weights `FLUX.2-klein-4B Q4_0 + Qwen3-4B + FLUX.2-VAE`, Apache-2.0, downloaded cleanly inside Step 3 or pointed locally).
+### Soft Foreground / Background Layer Blending
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r algorithms/requirements.txt
+Applying a single global LUT to a harsh backlit scene often leaves either the subject too dark or the sky blown out. Nuthead AI for Pictures computes two harmonized `65³` AutoLUT v4 cubes from the **exact same prepared basis**:
 
-# Cull + develop RAW folder using local FLUX.2-klein-4B weights
-python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --model-dir ~/Library/Application\ Support/Nuthead\ AI\ for\ Pictures/models/flux2-klein-4b
+- **Foreground pass (`LUT_fg`):** Subject `100%`, background context `20%` (`BG_IN_FG = 0.20`)
+- **Background pass (`LUT_bg`):** Background `100%`, subject context `45%` (`FG_IN_BG = 0.45`)
+- **Final blend:** `out = m * LUT_fg + (1 - m) * LUT_bg` across the color-tightened Vision matte `m`.
 
-# Fast culling & chronological archival copy only
-python3 algorithms/cli.py --in ./RAW_Folder --out ./Export --cull-only
-```
+![Layer Separation and Soft Matte Blending](assets/fig_pictures_layers.jpg)
 
-### License & Mandatory Prominent UI Credit
-Authored by **Mario Bock** under the **Apache License, Version 2.0 + Prominent UI Attribution Notice** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)). Commercial use, modification, and redistribution are explicitly permitted; any graphical or interactive product using these algorithms MUST clearly display directly inside the UI trigger area:
+### Sensor-Aware Pre-LUT Denoising & Real Monochrome Grain Return
 
-> `with algorithm by Mario Bock`
+Why does denoising order matter? Applying strong color correction to an un-denoised high-ISO RAW amplifies raw color noise into distracting magenta/green speckles. Denoising *all* images, on the other hand, wastes time and can make low-ISO photos look plastic.
+
+Nuthead AI for Pictures pushes a calibrated camera sensor noise model (`variance = a·ISO·signal + b·ISO²`) through the exact precondition, basis curves, and LUTs to predict the **visible L\* luminance noise `σ` in the finished image**:
+
+- **Clean images (`σ < 0.55`):** Skip denoising completely.
+- **Noisy images (`σ ≥ 0.55`):** Run `SCUNet` at full strength **before** the LUT (`--strength 1.0 --texture-keep 0.0`), removing chroma noise cleanly.
+- **Real L\* grain return:** After the LUT, real monochrome luminance grain from the original shot is blended back to `min(0.50, σ - 0.30)` — keeping organic texture with zero chroma noise chaos.
+
+![Sensor-Aware Pre-LUT Denoising and Real Grain Return 1:1 Crop](assets/fig_pictures_denoise_grain.jpg)
+
+For the full module breakdown, thresholds, and pipeline parameters, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+---
+
+## Download & Install (macOS Apple Silicon)
+
+Download the signed and Apple-notarized DMG from the **[v1.3.0 Release Page](https://github.com/bockmar06/nuthead-ai-for-pictures/releases/tag/v1.3.0)**:
+
+- **Asset:** `nuthead-ai-for-pictures.dmg` (522 MB, macOS Apple Silicon, **AutoLUT v4 bundled**)
+- **SHA-256:** `4fdb2a92fe0a675e699ec372daf9a42ab7c2f717cbdbbf4a186a76d873348513`
+
+Open the DMG and drag **Nuthead AI for Pictures** into `Applications`. No terminal setup or extra model downloads required.
+
+### What's Bundled
+
+- Tauri 2 desktop app (`DE` / `EN`, follows system Light/Dark)
+- LibRaw (`rawpy`), `nuthead-raw-decode`, `nuthead-vision-masks` (Apple Vision), `nuthead-photo-denoise` (`SCUNet` CoreML)
+- **AutoLUT v4** (`Base` + `Small` FP16 ONNX ensemble, CPU inference ~0.44 s per LUT)
+- YuNet + MediaPipe eye/face culling helpers
+
+---
+
+## License & Mandatory Visible Attribution
+
+- **Application & Pipeline:** Apache License 2.0 with mandatory prominent UI attribution (`LICENSE`, `NOTICE`).
+- **AutoLUT v4 Model:** [AutoLUT Visible Attribution License v1.0](https://github.com/bockmar06/autolut/blob/main/LICENSE) (Share-Alike).
+- Commercial use is permitted; any interactive product executing these algorithms must visibly display at the point of execution:
+
+  > `Color correction with AutoLUT & Nuthead AI for Pictures by Mario Bock`
+
+Third-party licenses are listed in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.
+
+---
+
+## Ecosystem Links
+
+- **Product Website (DE/EN, Interactive Sliders):** [bewegtbild-bock.de/nuthead-ai-pictures/](https://bewegtbild-bock.de/nuthead-ai-pictures/)
+- **AutoLUT v4 ML Model & Whitepaper:** [github.com/bockmar06/autolut](https://github.com/bockmar06/autolut)
+- **Nuthead AI (Full Video, FCP Color Correction Beta & MCP Suite):** [github.com/bockmar06/nuthead-ai](https://github.com/bockmar06/nuthead-ai) · [bewegtbild-bock.de/nuthead-ai/](https://bewegtbild-bock.de/nuthead-ai/)
+- **Research & Publications:** [bewegtbild-bock.de/buch.html#autolut](https://bewegtbild-bock.de/buch.html#autolut)
+- **Author:** [Mario Bock — bewegtbild-bock.de](https://bewegtbild-bock.de/)

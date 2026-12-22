@@ -65,7 +65,6 @@ for helper in \
   "$APP_COPY/Contents/Resources/runtime/bin/nuthead-raw-decode" \
   "$APP_COPY/Contents/Resources/runtime/bin/nuthead-vision-masks" \
   "$APP_COPY/Contents/Resources/runtime/bin/nuthead-photo-denoise" \
-  "$APP_COPY/Contents/Resources/runtime/bin/sd-cli" \
   "$APP_COPY/Contents/Resources/runtime/python/bin/python3.12"; do
   codesign -vvv "$helper" >/dev/null 2>&1 || {
     echo "ERROR: codesign verification failed on $helper" >&2

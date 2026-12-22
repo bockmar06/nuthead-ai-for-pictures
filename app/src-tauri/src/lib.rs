@@ -26,7 +26,6 @@ fn now_ms() -> i64 {
 struct AppState {
     jobs: Mutex<Vec<ProjectJobSummary>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    model_dl_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 const PHOTO_EXTS: &[&str] = &[
@@ -223,38 +222,6 @@ async fn estimate_photo(config: PhotoConfig) -> Value {
 #[tauri::command]
 async fn photo_model_status() -> Value {
     photo::model_status().await
-}
-
-#[tauri::command]
-async fn photo_download_model(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut g = state.model_dl_cancel.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(prev) = g.take() {
-            prev.store(true, Ordering::Release);
-        }
-        *g = Some(Arc::clone(&cancel));
-    }
-    let res = photo::download_flux2_model(Some(app), Arc::clone(&cancel)).await;
-    let mut g = state.model_dl_cancel.lock().unwrap_or_else(|e| e.into_inner());
-    *g = None;
-    res
-}
-
-#[tauri::command]
-async fn photo_cancel_model_download(state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(c) = state.model_dl_cancel.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        c.store(true, Ordering::Release);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn photo_set_model_dir(dir: String) -> Result<Value, String> {
-    let p = PathBuf::from(dir.trim());
-    tokio::task::spawn_blocking(move || photo::set_custom_flux2_dir(&p))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -526,9 +493,6 @@ pub fn run() {
             photo_scan,
             estimate_photo,
             photo_model_status,
-            photo_download_model,
-            photo_cancel_model_download,
-            photo_set_model_dir,
             photo_update_raw_support,
             photo_import_raw_profile,
             photo_start,

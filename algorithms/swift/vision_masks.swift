@@ -1,5 +1,6 @@
 import Foundation
 import Vision
+import CoreML
 import AppKit
 import CoreImage
 import CoreVideo
@@ -26,7 +27,21 @@ func saveGrayPNG(_ pixelBuffer: CVPixelBuffer, to url: URL, targetSize: CGSize? 
     try png.write(to: url)
 }
 
+/// `--no-ane`: the Neural Engine is shared with all programs. If its compiler service is stuck, every request that
+/// needs it waits forever; the graphics processor computes the same networks without it.
+@available(macOS 14.0, *)
+func avoidNeuralEngine(_ requests: [VNRequest]) throws {
+    for req in requests {
+        for (stage, devices) in try req.supportedComputeStageDevices {
+            let gpu = devices.first { if case .gpu = $0 { return true } else { return false } }
+            let cpu = devices.first { if case .cpu = $0 { return true } else { return false } }
+            if let device = gpu ?? cpu { req.setComputeDevice(device, for: stage) }
+        }
+    }
+}
+
 func performWithFallback(_ requests: [VNRequest], url: URL) throws -> VNImageRequestHandler {
+    if CommandLine.arguments.contains("--no-ane"), #available(macOS 14.0, *) { try avoidNeuralEngine(requests) }
     let handler = VNImageRequestHandler(url: url, options: [:])
     do {
         try handler.perform(requests)
