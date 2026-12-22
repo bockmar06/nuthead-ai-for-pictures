@@ -472,6 +472,7 @@ def _get_geocalib_session() -> Any | None:
             here = Path(__file__).resolve()
             candidates = [
                 here.parent / "models" / "geocalib_fields.onnx",
+                here.parents[1] / "app" / "bundle-models" / "geocalib_fields.onnx",
                 here.parents[1] / "photo" / "models" / "geocalib_fields.onnx",
             ]
             model_p = next((c for c in candidates if c.is_file()), None)
@@ -771,11 +772,20 @@ def _weighted_median_1d(values: np.ndarray, weights: np.ndarray) -> float:
     return float(sv[min(idx, len(sv) - 1)])
 
 
+def _find_yunet_model() -> Path | None:
+    here = Path(__file__).resolve()
+    candidates = (
+        here.parent / "models" / "face_detection_yunet_2023mar.onnx",
+        here.parents[1] / "app" / "bundle-models" / "face_detection_yunet_2023mar.onnx",
+    )
+    return next((c for c in candidates if c.is_file()), None)
+
+
 def _detect_yunet_faces(rgb: np.ndarray, min_area: int = 250, score_threshold: float = 0.50) -> list[Any]:
     """Detects faces via bundled YuNet ONNX classifier cleanly on an RGB uint8 image."""
     h, w = rgb.shape[:2]
-    yunet = Path(__file__).resolve().parent / "models/face_detection_yunet_2023mar.onnx"
-    if not yunet.is_file() or h < 32 or w < 32:
+    yunet = _find_yunet_model()
+    if yunet is None or h < 32 or w < 32:
         return []
     det = cv2.FaceDetectorYN.create(str(yunet), "", (w, h), score_threshold=score_threshold)
     _, found = det.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -788,8 +798,8 @@ def _plausible_faces_b(rgb: np.ndarray) -> list[Any]:
     """YuNet with false-positive guard (walls, vaults, hands with glasses were taken for faces and steered the exposure):
     score >= 0.75, box not cut by the frame edge by more than 10 %, and the inner face must be skin-like in colour."""
     h, w = rgb.shape[:2]
-    yunet = Path(__file__).resolve().parent / "models/face_detection_yunet_2023mar.onnx"
-    if not yunet.is_file() or h < 32 or w < 32:
+    yunet = _find_yunet_model()
+    if yunet is None or h < 32 or w < 32:
         return []
     found_all = []
     for side in (1024, 2048):                                      # YuNet is most reliable around 1-2k px; merge both scales
