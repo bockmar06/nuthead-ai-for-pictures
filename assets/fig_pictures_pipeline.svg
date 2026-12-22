@@ -73,14 +73,14 @@
 
   <!-- Box 6 -->
   <rect x="1028" y="106" width="92" height="148" rx="0" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
-  <text x="1040" y="134" fill="#38bdf8" font-size="10" font-weight="700">OUTPUT</text>
-  <text x="1040" y="158" fill="#f8fafc" font-size="13" font-weight="700">Grain +</text>
+  <text x="1040" y="134" fill="#38bdf8" font-size="10" font-weight="700">STEP 6</text>
+  <text x="1040" y="158" fill="#f8fafc" font-size="13" font-weight="700">Detail +</text>
   <text x="1040" y="176" fill="#f8fafc" font-size="13" font-weight="700">Export</text>
-  <text x="1040" y="201" fill="#cbd5e1" font-size="11">Real L*</text>
-  <text x="1040" y="216" fill="#cbd5e1" font-size="11">grain back</text>
+  <text x="1040" y="201" fill="#cbd5e1" font-size="11">Original L*</text>
+  <text x="1040" y="216" fill="#cbd5e1" font-size="11">detail back</text>
   <text x="1040" y="236" fill="#94a3b8" font-size="10">JPG / TIF</text>
 
   <!-- Footer note -->
   <rect x="40" y="284" width="1080" height="44" rx="0" fill="#0b1220" stroke="#1e293b"/>
-  <text x="60" y="311" fill="#94a3b8" font-size="12">Real monochrome L* grain returned post-LUT to min(0.50, σ − 0.30)  ·  Zero chroma noise chaos  ·  Optional creative film looks applied afterwards</text>
+  <text x="60" y="311" fill="#94a3b8" font-size="12">Step 6 (denoised shots only): original monochrome L* residual restored to min(0.50, σ − 0.30) — recovers lost detail, no synthetic grain  ·  Creative looks separate</text>
 </svg>

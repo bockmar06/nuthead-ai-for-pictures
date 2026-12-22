@@ -18,10 +18,9 @@ forth in the accompanying NOTICE file and Section 4(d) Addendum below:
   correction algorithms, You MUST retain the copyright/NOTICE attributions AND display a
   clear, legible, unobscured visual credit reading:
 
-      with algorithm by Mario Bock
+      AI Color Correction by Mario Bock
 
-  (or "Algorithm by Mario Bock") directly inside the primary user-facing UI
-  view right where the end user enables, configures, or triggers the algorithm
+  directly inside the primary user-facing UI view right where the end user enables, configures, or triggers the algorithm
   (adjacent to or above the Start / Process control or algorithm toggle — NOT
   hidden solely in a separate About modal, footer link, or license file).
 

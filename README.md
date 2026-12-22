@@ -44,8 +44,9 @@ Nuthead AI for Pictures automates the repetitive technical preparation of large 
 1. **Smart 2-Stage Culling:** Automatically filters out blurred or shaken shots, closed eyes (while sparing natural downward glances), and near-duplicate bursts — keeping the sharpest open-eye winner.
 2. **Horizon Leveling & RAW Basis Preparation:** Decodes RAW files in full `16-bit` with **LibRaw**, straightens tilted horizons gently, and builds a clean, exposure- and white-balance-prepared basis without crushing shadows or clipping highlights.
 3. **Soft Foreground & Background Layers:** Uses **Apple Vision** with color-tightened edges to separate people or main subjects from the background softly — so a backlit person and a bright sky each get natural exposure and balanced color without hard halos.
-4. **Sensor-Aware Denoising + Real Grain Return:** Predicts how much noise the camera sensor leaves *in the finished picture*. Clean low-ISO RAWs skip denoising completely. Noisy high-ISO shots are cleaned **before** color correction so rainbow color noise never explodes — then a gentle touch of real **monochrome luminance grain** is returned for a natural, film-like texture.
+4. **Sensor-Aware Pre-LUT Denoising:** Predicts how much noise the camera sensor leaves *in the finished picture*. Clean low-ISO RAWs skip denoising completely. Noisy high-ISO shots are cleaned **before** color correction so rainbow color noise never explodes.
 5. **Final Neutral Color Correction ([AutoLUT v4](https://github.com/bockmar06/autolut)):** Applies harmonized `65³` 3D LUTs predicted from a `1000 px` preview directly to the untouched full-resolution `16-bit` image, outputting neutral, balanced colors ready for delivery or an optional creative look afterwards.
+6. **Original Luminance Detail Recovery (Denoised Shots Only):** Blends back a controlled share of the **original RAW's monochrome luminance residual** (no synthetic or invented grain) to recover fine detail softened during denoising and preserve realistic sensor texture.
 
 ![Nuthead AI for Pictures Local RAW Workflow Pipeline](assets/fig_pictures_pipeline.svg)
 
@@ -63,7 +64,7 @@ Applying a single global LUT to a harsh backlit scene often leaves either the su
 
 ![Layer Separation and Soft Matte Blending](assets/fig_pictures_layers.jpg)
 
-### Sensor-Aware Pre-LUT Denoising & Real Monochrome Grain Return
+### Sensor-Aware Pre-LUT Denoising & Original Detail Recovery
 
 Why does denoising order matter? Applying strong color correction to an un-denoised high-ISO RAW amplifies raw color noise into distracting magenta/green speckles. Denoising *all* images, on the other hand, wastes time and can make low-ISO photos look plastic.
 
@@ -71,9 +72,9 @@ Nuthead AI for Pictures pushes a calibrated camera sensor noise model (`variance
 
 - **Clean images (`σ < 0.55`):** Skip denoising completely.
 - **Noisy images (`σ ≥ 0.55`):** Run `SCUNet` at full strength **before** the LUT (`--strength 1.0 --texture-keep 0.0`), removing chroma noise cleanly.
-- **Real L\* grain return:** After the LUT, real monochrome luminance grain from the original shot is blended back to `min(0.50, σ - 0.30)` — keeping organic texture with zero chroma noise chaos.
+- **Original L\* detail recovery (Step 6):** After the LUT, a controlled share of the original photo's monochrome luminance residual is blended back to `min(0.50, σ - 0.30)` — recovering fine detail softened by denoising for realistic noise behavior, with no synthetic grain added.
 
-![Sensor-Aware Pre-LUT Denoising and Real Grain Return 1:1 Crop](assets/fig_pictures_denoise_grain.jpg)
+![Sensor-Aware Pre-LUT Denoising and Original Luminance Detail Recovery 1:1 Crop](assets/fig_pictures_denoise_grain.jpg)
 
 For the full module breakdown, thresholds, and pipeline parameters, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -100,10 +101,10 @@ Open the DMG and drag **Nuthead AI for Pictures** into `Applications`. No termin
 ## License & Mandatory Visible Attribution
 
 - **Application & Pipeline:** Apache License 2.0 with mandatory prominent UI attribution (`LICENSE`, `NOTICE`).
-- **AutoLUT v4 Model:** [AutoLUT Visible Attribution License v1.0](https://github.com/bockmar06/autolut/blob/main/LICENSE) (Share-Alike).
+- **AutoLUT v4 Model:** [Apache License 2.0 + Section 4(d) Attribution](https://github.com/bockmar06/autolut/blob/main/LICENSE).
 - Commercial use is permitted; any interactive product executing these algorithms must visibly display at the point of execution:
 
-  > `Color correction with AutoLUT & Nuthead AI for Pictures by Mario Bock`
+  > `AI Color Correction by Mario Bock`
 
 Third-party licenses are listed in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.
 

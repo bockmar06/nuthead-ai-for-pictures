@@ -40,9 +40,9 @@ This document details the exact processing pipeline implemented in `algorithms/a
    - Calibrated camera coefficients live in `SENSOR` (`ILCE-7M4`, `ILCE-7C`); uncalibrated cameras scale automatically via `_envelope_ratio` (`16 px` flat blocks, `ENVELOPE_REF = 5.0`).
    - Trigger: `σ >= 0.55` (`NOISE_LIMIT = 0.55`) runs `nuthead-photo-denoise` (`SCUNet`, CoreML) at `--strength 1.0 --texture-keep 0.0` **before** the LUT is applied.
 
-7. **Full-Resolution LUT Application & Real Monochrome Grain Return**
+7. **Full-Resolution LUT Application & Original Luminance Detail Recovery**
    - `LUT_fg` and `LUT_bg` are blended smoothly across the full-res mask: `y = m * apply_cube(x, LUT_fg) + (1 - m) * apply_cube(x, LUT_bg)`.
-   - When denoised, real monochrome luminance grain is returned post-LUT:
+   - When denoised, a controlled share of the **original RAW's monochrome luminance residual** (`L_noisy_graded - L_clean`) is blended back post-LUT — recovering fine detail softened by `SCUNet` and preserving realistic sensor behavior without adding synthetic grain:
      ```text
      target = min(0.50, σ - 0.30)      # GRAIN_MAX = 0.50, GRAIN_DROP = 0.30
      keep   = target / σ
